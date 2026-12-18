@@ -1,0 +1,461 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text.Json;
+using BusbarCursorTrackingSample.Services;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace BusbarCursorTrackingSample;
+
+/// <summary>
+/// Dashboard window. All SOLIDWORKS work (polling and building) runs on a dedicated STA worker
+/// thread: calls into a large SOLIDWORKS session take milliseconds each and can block for seconds
+/// while it is busy, which would otherwise freeze this window (no drag, no close). The UI thread
+/// only paints the overlay and forwards the newest state to the dashboard.
+/// </summary>
+public sealed class MainForm : Form
+{
+    private const int PollIntervalMilliseconds = 40;
+
+    private static readonly JsonSerializerOptions WebJsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    private static readonly int[] AllowedAngleSteps = [0, 15, 30, 45, 90];
+
+    private readonly WebView2 _web = new() { Dock = DockStyle.Fill };
+    private readonly WindowCursorTracker _cursorTracker = new();
+    private readonly SolidWorksModelRouteTracker _routeTracker = new(); // worker thread only
+    private readonly SolidWorksOverlayForm _overlay = new();
+
+    private readonly ConcurrentQueue<Action> _commands = new();
+    private readonly ManualResetEventSlim _wake = new();
+    private Thread? _worker;
+    private volatile bool _stopping;
+    private volatile bool _dashboardReady;
+
+    private sealed record UiUpdate(ModelRouteFrame Frame, string Json, bool UseInches);
+    private UiUpdate? _pendingUpdate;
+    private int _uiUpdateQueued;
+    private string? _savedPlacementKey; // worker thread: last saved part/assembly sides
+
+    public MainForm()
+    {
+        Text = "Busbar Route Tracker (.NET 10)";
+        Width = 1200;
+        Height = 820;
+        Controls.Add(_web);
+        Shown += InitializeWebView;
+        FormClosing += (_, _) => Shutdown();
+
+        try
+        {
+            _cursorTracker.StartInputTracking();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Could not monitor clicks in SOLIDWORKS.\n\n{ex.Message}", "Mouse tracking error");
+        }
+
+        _routeTracker.Busbar.LoadPlacement(); // part / assembly sides remembered from the last run
+        _worker = new Thread(WorkerLoop) { IsBackground = true, Name = "SOLIDWORKS worker" };
+        _worker.SetApartmentState(ApartmentState.STA);
+        _worker.Start();
+    }
+
+    private async void InitializeWebView(object? sender, EventArgs e)
+    {
+        var userDataFolder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "BusbarCursorTrackingSample",
+            "WebView2");
+
+        try
+        {
+            Directory.CreateDirectory(userDataFolder);
+            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: userDataFolder);
+            await _web.EnsureCoreWebView2Async(environment);
+            _web.CoreWebView2.WebMessageReceived += OnWebMessage;
+            _web.NavigationCompleted += (_, _) => _dashboardReady = true;
+            _web.Source = new Uri(Path.Combine(AppContext.BaseDirectory, "wwwroot", "index.html"));
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"{ex.Message}\n\nWebView2 profile folder: {userDataFolder}", "WebView2 error");
+        }
+    }
+
+    private void Shutdown()
+    {
+        _stopping = true;
+        _wake.Set();
+        _worker?.Join(2000); // a SOLIDWORKS call in progress is abandoned (background thread)
+        _cursorTracker.Dispose();
+        _overlay.Dispose();
+    }
+
+    // ---------------------------------------------------------------- worker thread
+
+    private void WorkerLoop()
+    {
+        var clock = Stopwatch.StartNew();
+        while (!_stopping)
+        {
+            var started = clock.ElapsedMilliseconds;
+
+            while (_commands.TryDequeue(out var command) && !_stopping)
+            {
+                try
+                {
+                    command();
+                }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or InvalidCastException)
+                {
+                    // The tracker reports its own errors in the status line; never kill the worker.
+                }
+            }
+
+            if (_dashboardReady && !_stopping)
+            {
+                try
+                {
+                    Poll();
+                }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or InvalidCastException)
+                {
+                }
+            }
+
+            var wait = PollIntervalMilliseconds - (int)(clock.ElapsedMilliseconds - started);
+            _wake.Wait(Math.Max(5, wait)); // a dashboard command wakes the worker early
+            _wake.Reset();
+        }
+    }
+
+    private void Poll()
+    {
+        var cursor = _cursorTracker.Read();
+        var route = _routeTracker.Update(cursor);
+        _cursorTracker.SetGraphicsViewBounds(route.ViewBounds);
+        _cursorTracker.CaptureRightClick = _routeTracker.CaptureRightClick;
+        _cursorTracker.SetDragHandles(route.EditMode && route.ViewBounds.Width > 0
+            ? route.Points.Select(p => new Point(
+                route.ViewBounds.Left + (int)Math.Round(p.X * route.ViewWidth),
+                route.ViewBounds.Top + (int)Math.Round(p.Y * route.ViewHeight))).ToArray()
+            : null);
+
+        var settings = _routeTracker.Settings;
+        var busbar = _routeTracker.Busbar;
+        var placementKey = $"{busbar.PartWidthPlacement}{busbar.PartThicknessSide}{busbar.AssemblyWidthPlacement}{busbar.AssemblyThicknessSide}";
+        if (placementKey != _savedPlacementKey)
+        {
+            if (_savedPlacementKey is not null) busbar.SavePlacement(); // changed from the dashboard or Num 5 / Num 6
+            _savedPlacementKey = placementKey;
+        }
+        var message = new
+        {
+            solidWorksWindowDetected = cursor.SolidWorksWindowDetected,
+            solidWorksForeground = cursor.SolidWorksForeground,
+            cursorInsideSolidWorksWindow = cursor.CursorInsideSolidWorksWindow,
+            screenX = cursor.ScreenX,
+            screenY = cursor.ScreenY,
+            relativeX = cursor.RelativeX,
+            relativeY = cursor.RelativeY,
+            viewportWidth = cursor.ClientWidth,
+            viewportHeight = cursor.ClientHeight,
+            modelViewWidth = route.ViewWidth,
+            modelViewHeight = route.ViewHeight,
+            routePoints = route.Points,
+            drawing = route.Drawing,
+            livePoint = route.LivePoint,
+            cursorPoint = route.CursorPoint,
+            angle = route.AngleDegrees,
+            liveLengthMm = route.LiveLengthMm,
+            segments = route.Segments,
+            totalLengthMm = route.TotalLengthMm,
+            profiles = _routeTracker.DescribeProfiles(),
+            otherProfiles = route.OtherProfiles,
+            overallHorizontalMm = route.Dimensions?.FirstOrDefault(d => d.Axis == "H")?.LengthMm,
+            overallVerticalMm = route.Dimensions?.FirstOrDefault(d => d.Axis == "V")?.LengthMm,
+            planeLocked = route.PlaneLocked,
+            planeName = route.PlaneName,
+            pickingPlane = route.PickingPlane,
+            pickSelection = route.PickSelectionName,
+            segmentMode = route.SegmentMode,
+            references = new
+            {
+                points = route.References.PointCount,
+                lines = route.References.LineCount,
+                picking = route.References.PickingReferences,
+                snap = route.References.SnapKind,
+                groups = route.References.Groups
+            },
+            placingPoints = route.References.PlacingPoints,
+            state = route.State.ToString().ToLowerInvariant(),
+            localPointsMm = route.LocalPointsMm,
+            localIncludesLive = route.LocalIncludesLive,
+            editMode = route.EditMode,
+            planeOffsetMm = route.PlaneOffsetMm,
+            settings = new
+            {
+                angleStep = settings.AngleStepDegrees,
+                lengthStepMm = settings.LengthStepMm,
+                pauseAfterEachPoint = settings.PauseAfterEachPoint,
+                units = settings.UseInches ? "in" : "mm",
+                mouseModes = settings.MouseModes,
+                snapToReferences = settings.SnapToReferences,
+                alignToModelAxes = settings.AlignToModelAxes,
+                refLineOffsetMm = settings.ReferenceLineOffsetMm,
+                lineOffsetApplied = _routeTracker.HasLineOffsetTarget,
+                showSegmentNames = settings.ShowSegmentNames,
+                showOverallDimensions = settings.ShowOverallDimensions,
+                widthMm = busbar.WidthMm,
+                thicknessMm = busbar.ThicknessMm,
+                bendRadiusMm = busbar.InnerBendRadiusMm,
+                kFactor = busbar.KFactor,
+                widthPlacement = busbar.WidthPlacement.ToString(),
+                thicknessSide = busbar.ThicknessSide.ToString(),
+                inAssembly = busbar.InAssembly,
+                material = busbar.Material.ToString()
+            },
+            message = cursor.Message,
+            routeMessage = route.Message
+        };
+
+        // Hand the newest state to the UI thread; if it has not drawn the previous one yet,
+        // that one is simply replaced (no backlog).
+        Volatile.Write(ref _pendingUpdate, new UiUpdate(route, JsonSerializer.Serialize(message, WebJsonOptions), settings.UseInches));
+        if (Interlocked.Exchange(ref _uiUpdateQueued, 1) == 0)
+        {
+            try
+            {
+                if (IsHandleCreated && !IsDisposed)
+                {
+                    BeginInvoke(ApplyUiUpdate);
+                    return;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // The window is closing.
+            }
+
+            Interlocked.Exchange(ref _uiUpdateQueued, 0);
+        }
+    }
+
+    /// <summary>Queues work for the SOLIDWORKS worker thread and wakes it.</summary>
+    private void RunOnWorker(Action action)
+    {
+        _commands.Enqueue(action);
+        _wake.Set();
+    }
+
+    // ---------------------------------------------------------------- UI thread
+
+    private void ApplyUiUpdate()
+    {
+        Interlocked.Exchange(ref _uiUpdateQueued, 0);
+        if (_stopping || Volatile.Read(ref _pendingUpdate) is not UiUpdate update)
+        {
+            return;
+        }
+
+        _overlay.UseInches = update.UseInches;
+        _overlay.SetOverlay(update.Frame);
+        _web.CoreWebView2?.PostWebMessageAsJson(update.Json);
+    }
+
+    private void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        JsonElement root;
+        try
+        {
+            using var json = JsonDocument.Parse(e.WebMessageAsJson);
+            root = json.RootElement.Clone(); // the worker uses it after the document is disposed
+        }
+        catch (JsonException)
+        {
+            return;
+        }
+
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("command", out var commandElement)
+            || commandElement.ValueKind != JsonValueKind.String)
+        {
+            return;
+        }
+
+        var tracker = _routeTracker;
+        Action? action = commandElement.GetString() switch
+        {
+            "undo" => tracker.Undo,
+            "pause" => tracker.Pause,
+            "clear" => tracker.Clear,
+            "finish" => tracker.Finish,
+            "continue" => tracker.Continue,
+            "pickPlane" => tracker.TogglePlanePicking,
+            "cancelPick" => tracker.CancelPlanePicking,
+            "useSelectedPlane" => tracker.UseSelectedPlane,
+            "releasePlane" => tracker.ReleasePlane,
+            "flipThickness" => tracker.FlipThickness,
+            "flipWidth" => tracker.FlipWidth,
+            "pickReferences" => tracker.ToggleReferencePicking,
+            "cancelReferences" => tracker.CancelReferencePicking,
+            "clearReferences" => tracker.ClearReferences,
+            "togglePlacing" => tracker.TogglePlacingPoints,
+            "editMode" when root.TryGetProperty("enabled", out var editEnabled)
+                && editEnabled.ValueKind is JsonValueKind.True or JsonValueKind.False
+                => () => tracker.SetEditMode(editEnabled.GetBoolean()),
+            "movePoint" when root.TryGetProperty("index", out var pointIndex)
+                && pointIndex.TryGetInt32(out var editIndex)
+                && root.TryGetProperty("x", out var pointX) && pointX.TryGetDouble(out var normalizedX)
+                && root.TryGetProperty("y", out var pointY) && pointY.TryGetDouble(out var normalizedY)
+                => () => tracker.RequestPointEdit(editIndex, normalizedX, normalizedY),
+            "planeOffset" when root.TryGetProperty("offsetMm", out var offsetElement) && offsetElement.TryGetDouble(out var offsetMm)
+                => () => tracker.SetPlaneOffset(offsetMm),
+            "offsetSegment" when root.TryGetProperty("index", out var segmentElement) && segmentElement.TryGetInt32(out var segmentIndex)
+                => () => tracker.OffsetSegmentFromReference(segmentIndex),
+            "lineOffsetRoute" => () =>
+            {
+                if (root.TryGetProperty("offsetMm", out var lineOffsetElement) && lineOffsetElement.TryGetDouble(out var lineOffsetMm)
+                    && lineOffsetMm >= 0 && lineOffsetMm <= 100000)
+                {
+                    tracker.Settings.ReferenceLineOffsetMm = lineOffsetMm;
+                }
+
+                tracker.OffsetRouteFromReference();
+            },
+            "lineOffsetFlip" => tracker.SwitchLineOffsetDirection,
+            "newProfile" => tracker.NewProfile,
+            "resetAll" => tracker.ResetAll,
+            "createAllBusbars" => tracker.CreateAllBusbars,
+            "selectProfile" when root.TryGetProperty("id", out var selectElement) && selectElement.TryGetInt32(out var selectId)
+                => () => tracker.SelectProfile(selectId),
+            "deleteProfile" when root.TryGetProperty("id", out var deleteElement) && deleteElement.TryGetInt32(out var deleteId)
+                => () => tracker.DeleteProfile(deleteId),
+            "renameProfile" when root.TryGetProperty("id", out var renameElement) && renameElement.TryGetInt32(out var renameId)
+                && root.TryGetProperty("name", out var nameElement) && nameElement.ValueKind == JsonValueKind.String
+                => () => tracker.RenameProfile(renameId, nameElement.GetString() ?? ""),
+            "addReferences" => tracker.AddSelectedReferences,
+            "referenceEnabled" when root.TryGetProperty("id", out var idElement) && idElement.TryGetInt32(out var enableId)
+                => () => tracker.SetReferenceGroupEnabled(enableId,
+                    root.TryGetProperty("enabled", out var enabled) && enabled.ValueKind == JsonValueKind.True),
+            "removeReference" when root.TryGetProperty("id", out var removeElement) && removeElement.TryGetInt32(out var removeId)
+                => () => tracker.RemoveReferenceGroup(removeId),
+            "createSketch" => tracker.CreateSketch,
+            "createBusbar" => tracker.CreateBusbar,
+            "settings" => () => ApplySettings(root),
+            _ => null,
+        };
+
+        if (action is not null)
+        {
+            RunOnWorker(action);
+        }
+    }
+
+    // ---------------------------------------------------------------- settings (worker thread)
+
+    private void ApplySettings(JsonElement root)
+    {
+        var busbar = _routeTracker.Busbar;
+        if (TryGetMillimetres(root, "widthMm", 1, 1000, out var width))
+        {
+            busbar.WidthMm = width; // snaps to the allowed 3–5 in sizes; thickness is fixed at 1/4 in
+        }
+
+        if (TryGetMillimetres(root, "bendRadiusMm", 0.1, 1000, out var radius))
+        {
+            busbar.InnerBendRadiusMm = radius;
+        }
+
+        if (TryGetMillimetres(root, "kFactor", 0, 1, out var kFactor))
+        {
+            busbar.KFactor = kFactor;
+        }
+
+        if (root.TryGetProperty("widthPlacement", out var placement)
+            && Enum.TryParse<WidthPlacement>(placement.GetString(), true, out var widthPlacement))
+        {
+            busbar.WidthPlacement = widthPlacement;
+        }
+
+        if (root.TryGetProperty("material", out var material)
+            && Enum.TryParse<BusbarMaterial>(material.GetString(), true, out var busbarMaterial))
+        {
+            busbar.Material = busbarMaterial;
+        }
+
+        if (root.TryGetProperty("thicknessSide", out var side)
+            && Enum.TryParse<ThicknessSide>(side.GetString(), true, out var thicknessSide))
+        {
+            busbar.ThicknessSide = thicknessSide;
+        }
+
+        var settings = _routeTracker.Settings;
+        if (root.TryGetProperty("mouseModes", out var mouseModes)
+            && mouseModes.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            settings.MouseModes = mouseModes.GetBoolean();
+        }
+
+        if (root.TryGetProperty("alignToModelAxes", out var alignToModelAxes)
+            && alignToModelAxes.ValueKind is JsonValueKind.True or JsonValueKind.False
+            && settings.AlignToModelAxes != alignToModelAxes.GetBoolean())
+        {
+            settings.AlignToModelAxes = alignToModelAxes.GetBoolean();
+            _routeTracker.RequestRealign();
+        }
+
+        if (root.TryGetProperty("showSegmentNames", out var showNames)
+            && showNames.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            settings.ShowSegmentNames = showNames.GetBoolean();
+        }
+
+        if (root.TryGetProperty("showOverallDimensions", out var showDimensions)
+            && showDimensions.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            settings.ShowOverallDimensions = showDimensions.GetBoolean();
+        }
+
+        if (root.TryGetProperty("snapToReferences", out var snapToReferences)
+            && snapToReferences.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            settings.SnapToReferences = snapToReferences.GetBoolean();
+        }
+
+        if (TryGetMillimetres(root, "refLineOffsetMm", 0, 100000, out var refLineOffset))
+        {
+            settings.ReferenceLineOffsetMm = refLineOffset;
+        }
+
+        if (root.TryGetProperty("units", out var units) && units.ValueKind == JsonValueKind.String)
+        {
+            settings.UseInches = units.GetString() != "mm";
+        }
+
+        if (root.TryGetProperty("angleStep", out var angle) && angle.TryGetInt32(out var step)
+            && AllowedAngleSteps.Contains(step))
+        {
+            settings.AngleStepDegrees = step;
+        }
+
+        if (root.TryGetProperty("lengthStepMm", out var length) && length.TryGetDouble(out var lengthStep)
+            && lengthStep >= 0 && lengthStep <= 1000)
+        {
+            settings.LengthStepMm = lengthStep;
+        }
+
+        if (root.TryGetProperty("pauseAfterEachPoint", out var pause)
+            && pause.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            settings.PauseAfterEachPoint = pause.GetBoolean();
+        }
+    }
+
+    private static bool TryGetMillimetres(JsonElement root, string name, double min, double max, out double value)
+    {
+        value = 0;
+        return root.TryGetProperty(name, out var element) && element.TryGetDouble(out value)
+            && value >= min && value <= max;
+    }
+}

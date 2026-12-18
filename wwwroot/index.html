@@ -1,0 +1,1078 @@
+﻿<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Busbar Route</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #0b1220; color: #e8eef7; font: 14px Segoe UI, Arial, sans-serif; }
+    .app { padding: 18px 20px; max-width: 1280px; margin: auto; }
+    h1 { font-size: 21px; margin: 0 0 4px; }
+    h3 { margin: 0 0 10px; font-size: 15px; }
+    p, small { color: #91a2ba; }
+    .sub { margin: 0 0 14px; }
+    .grid { display: grid; grid-template-columns: 1fr 330px; gap: 14px; }
+    .collapsible.collapsed > :not(:first-child) { display: none !important; }
+    .collapse-title { cursor: pointer; user-select: none; }
+    .collapse-title::before { content: "▾ "; color: #7f93ad; }
+    .collapsed .collapse-title::before { content: "▸ "; }
+    .collapsible.collapsed > :first-child { margin-bottom: 0; }
+    .collapse-all { float: right; display: flex; gap: 6px; }
+    button.danger { background: #6b2323; border-color: #a33a3a; }
+    .placement-context { margin: 4px 0 0; padding: 6px 8px; border-radius: 6px; font-size: 12px; background: #142238; color: #b7c4d6; }
+    .placement-context.assembly { background: #1d3a5e; color: #d7e8ff; }
+    .card { background: #111c2e; border: 1px solid #263750; border-radius: 12px; padding: 15px; }
+    .side { display: grid; gap: 14px; align-content: start; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+    .toolbar label { display: flex; gap: 6px; align-items: center; color: #b7c4d6; }
+    select, button { font: inherit; color: #e8eef7; background: #142238; border: 1px solid #2d4262; border-radius: 7px; padding: 6px 10px; }
+    button { cursor: pointer; }
+    button:hover { background: #1b2d48; }
+    button.primary { background: #1d5e3c; border-color: #2c8a59; }
+    button.primary:hover { background: #237049; }
+    button:disabled { opacity: .45; cursor: default; }
+    .spacer { flex: 1; }
+    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+    .stat { background: #142238; padding: 10px 12px; border-radius: 8px; }
+    .stat small { display: block; }
+    .stat b { display: block; font-size: 18px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .draw-status { color: #f2c36b; background: #142238; padding: 10px 12px; border-radius: 8px; margin: 10px 0 0; }
+    canvas { display: block; width: 100%; height: 470px; background: #101d30; border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { text-align: right; padding: 5px 6px; border-bottom: 1px solid #22324a; }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: #91a2ba; font-weight: 600; font-size: 12px; }
+    tfoot td { font-weight: 700; border-bottom: none; }
+    .empty { color: #6f8099; text-align: center !important; padding: 14px; }
+    .keys { font-size: 12px; line-height: 1.6; color: #b7c4d6; margin: 0; padding-left: 18px; }
+    kbd { background: #1b2a42; border: 1px solid #2d4262; border-radius: 4px; padding: 0 5px; font-size: 11px; }
+    .table-wrap { max-height: 240px; overflow-y: auto; }
+    .form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin-bottom: 12px; }
+    .form label { display: grid; gap: 4px; font-size: 12px; color: #91a2ba; }
+    .form label.full { grid-column: 1 / -1; }
+    .form label.check { flex-direction: row; display: flex; align-items: center; gap: 6px; align-self: end; padding-bottom: 7px; }
+    input[type=number] { font: inherit; color: #e8eef7; background: #142238; border: 1px solid #2d4262; border-radius: 7px; padding: 6px 8px; width: 100%; }
+    button.wide { width: 100%; padding: 9px; font-weight: 600; }
+    .hint { font-size: 12px; line-height: 1.5; margin: 10px 0 0; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .offset-control { display: flex; align-items: center; gap: 6px; color: #b7c4d6; }
+    .offset-control input { width: 100px; }
+    canvas.editing { cursor: grab; }
+    canvas.editing:active { cursor: grabbing; }
+    .plane-status { margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; background: #142238; color: #b7c4d6; }
+    .plane-status.locked { background: #15352a; color: #7fe0aa; }
+    .plane-status.picking { background: #3a2f12; color: #f2c36b; }
+    button.active { outline: 2px solid #f2c36b; }
+    button.placing.on { background: #1d5e3c; border-color: #2c8a59; }
+    button.placing.off { background: #6b2323; border-color: #a33a3a; }
+    .ref-list { display: grid; gap: 4px; margin-top: 8px; max-height: 160px; overflow-y: auto; }
+    .ref-row { display: flex; align-items: center; gap: 8px; background: #142238; border-radius: 6px; padding: 5px 8px; font-size: 12px; }
+    .ref-row.disabled { opacity: .5; }
+    .ref-row b { color: #e07ad0; }
+    .ref-row span { flex: 1; color: #b7c4d6; }
+    .profile-row { cursor: pointer; border: 1px solid transparent; }
+    .profile-row.active { border-color: #d98a2b; background: #2a2416; }
+    .profile-row b { color: #f0a040; }
+    .ref-row button { padding: 1px 7px; font-size: 12px; }
+    .preview-head { display: flex; align-items: center; gap: 6px; margin: 16px 0 8px; }
+    .preview-head h3 { margin: 0; }
+    button.small { padding: 4px 9px; font-size: 12px; }
+    .small-check { display: flex; align-items: center; gap: 4px; font-size: 12px; color: #b7c4d6; }
+    #preview3d { position: relative; height: 380px; border-radius: 8px; overflow: hidden; background: #0d1828; }
+    #preview3d canvas { width: 100% !important; height: 100% !important; border-radius: 0; background: transparent; }
+    #previewEmpty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #6f8099; pointer-events: none; }
+    #previewEmpty[hidden] { display: none; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="collapse-all"><button id="resetAll" class="small danger" title="Delete all profiles, references and the drawing plane">Reset all</button><button id="collapseAll" class="small">Collapse all</button><button id="expandAll" class="small">Expand all</button></div>
+    <h1>Busbar Route</h1>
+    <p class="sub">Flat busbar in one plane: straight runs and angled bends, previewed over SOLIDWORKS.</p>
+    <div class="grid">
+      <section class="card">
+        <div class="collapsible">
+        <h3>Route drawing</h3>
+        <div class="toolbar">
+          <label>Units
+            <select id="units">
+              <option value="in">Inch</option>
+              <option value="mm">Millimetre</option>
+            </select>
+          </label>
+          <label>Angle snap
+            <select id="angleStep">
+              <option value="0">Free (follow cursor)</option>
+              <option value="15">15° steps</option>
+              <option value="30">30° steps</option>
+              <option value="45">45° steps</option>
+              <option value="90">0° / 90° only</option>
+            </select>
+          </label>
+          <label>Length step
+            <select id="lengthStep"></select>
+          </label>
+          <label title="Left click: point + straight (horizontal/vertical) next segment. Right click: point + angled next segment."><input type="checkbox" id="mouseModes"> Left = straight, Right = angle</label>
+          <label title="Straight = along the model X/Y/Z axes that lie in the drawing plane (parallel to the part edges). Off = the screen direction when the plane was picked."><input type="checkbox" id="alignToModelAxes"> Straight follows model axes</label>
+          <label><input type="checkbox" id="pauseEach"> Pause after each point</label>
+          <label title="Label segment lengths A, B, C, …"><input type="checkbox" id="showSegmentNames" checked> Segment names (A, B, C)</label>
+          <label title="Overall horizontal / vertical dimension lines in SOLIDWORKS"><input type="checkbox" id="showOverallDimensions" checked> Overall H / V dimensions</label>
+        </div>
+        <canvas id="cv" width="900" height="470"></canvas>
+        <p class="draw-status" id="drawStatus">Waiting for SOLIDWORKS model view.</p>
+        <p class="hint">Use <b>Edit route points</b> to drag vertices (here or in SOLIDWORKS). <b>Line offset from ref</b> sets the busbar line's distance from a reference line in the drawing plane: <b>Apply to route</b> moves the whole route, or click a <b>segment</b> in edit mode to move only it; <b>⇄ Switch direction</b> puts it on the other side of the line. <b>Plane offset</b> instead moves the route along the plane normal.</p>
+        <div class="toolbar" style="margin: 10px 0 0">
+          <button id="editMode">Edit route points</button>
+          <label class="offset-control">Plane offset (<span class="unit">in</span>)
+            <input id="planeOffset" type="number" step="any" value="0">
+          </label>
+          <button id="applyPlaneOffset">Apply offset</button>
+          <label class="offset-control" title="Distance of the busbar line from a reference line (edge, axis, sketch line), measured in the drawing plane. Also used by the OFFSET snap while drawing; 0 = off.">Line offset from ref (<span class="unit">in</span>)
+            <input id="refLineOffset" type="number" min="0" step="any" value="0">
+          </label>
+          <button id="lineOffsetRoute" title="Move the whole route so its run parallel to the nearest reference line is at this distance from it">Apply to route</button>
+          <button id="lineOffsetFlip" title="Put the offset route / segment on the other side of the reference line">⇄ Switch direction</button>
+          <button id="togglePlacing" class="placing off"><span id="placingLabel">Placing points: OFF</span> <kbd>Num *</kbd></button>
+          <button id="finish">Stop line <kbd>Esc</kbd> <kbd>Num 0</kbd></button>
+          <button id="undo">Undo point <kbd>Num 1</kbd></button>
+          <button id="pause">Pause <kbd>Num 2</kbd></button>
+          <button id="continue">Continue <kbd>Num 3</kbd></button>
+          <button id="clear">Clear route <kbd>Num 4</kbd></button>
+          <span class="spacer"></span>
+          <button id="createSketch">Create 3D sketch only</button>
+        </div>
+        </div>
+        <div class="collapsible">
+        <div class="preview-head">
+          <h3>3D busbar preview</h3>
+          <span class="spacer"></span>
+          <button id="viewFront" class="small">Front</button>
+          <button id="viewIso" class="small">Iso</button>
+          <button id="viewTop" class="small">Top</button>
+          <label class="small-check"><input type="checkbox" id="showPlane" checked> Plane</label>
+        </div>
+        <div id="preview3d"><p id="previewEmpty">Draw a route to see the busbar.</p></div>
+        <p class="hint" id="previewInfo">Drag to rotate, right-drag to pan, wheel to zoom. Front view = looking at the drawing plane as when it was picked.</p>
+        </div>
+      </section>
+      <aside class="side">
+        <div class="card">
+          <h3>Profiles</h3>
+          <div class="btn-row">
+            <button id="newProfile" class="primary">+ New profile</button>
+            <button id="createAllBusbars" title="Create one sheet-metal busbar for every profile">Create all busbars</button>
+          </div>
+          <div id="profileList" class="ref-list"></div>
+          <p class="hint"><b>New profile</b> keeps the current route and starts a new one (the chosen plane carries over). Click a profile to make it active: Continue extends it, Edit route points changes it, and Create sheet-metal busbar builds only the active one.</p>
+        </div>
+        <div class="card">
+          <h3>1. Drawing plane</h3>
+          <p class="plane-status" id="planeStatus">No plane selected</p>
+          <div class="btn-row">
+            <button id="pickPlane" class="primary"><span id="pickLabel">Pick face / plane</span> <kbd>Num 7</kbd></button>
+            <button id="cancelPick" hidden>Cancel</button>
+            <button id="useSelectedPlane">Use selected <kbd>Num 8</kbd></button>
+            <button id="releasePlane">Release <kbd>Num 9</kbd></button>
+          </div>
+          <p class="hint">Press <kbd>Num 7</kbd>, select a flat face or a reference plane (Front, Top, Right…) in SOLIDWORKS — clicks place no points — then press <kbd>Num 7</kbd> again to confirm. Your next click places the first point. Or select it first and press <b>Use selected</b>.</p>
+        </div>
+        <div class="card">
+          <h3>Reference geometry</h3>
+          <p class="plane-status" id="refStatus">No references</p>
+          <div class="btn-row">
+            <button id="pickReferences"><span id="refLabel">Reference mode</span> <kbd>Num +</kbd></button>
+            <button id="addReferences" class="primary">ADD selected <kbd>Num Enter</kbd></button>
+            <button id="cancelReferences" hidden>Cancel</button>
+            <button id="clearReferences">Clear all <kbd>Num −</kbd></button>
+          </div>
+          <label class="small-check" style="margin-top:8px"><input type="checkbox" id="snapToReferences" checked> Snap to references</label>
+          <div id="refList" class="ref-list"></div>
+          <p class="hint"><kbd>Num +</kbd> starts reference mode (no points placed). Select vertices, edges, axes, points or sketch entities (Ctrl for several) and press <b>ADD</b> (<kbd>Num Enter</kbd>) — repeat for as many groups as you need. <kbd>Num +</kbd> = Done. While drawing, the cursor snaps onto them and tracks their alignment.</p>
+        </div>
+        <div class="card">
+          <h3>2. Busbar</h3>
+          <div class="form">
+            <label class="full">Material
+              <select id="material">
+                <option value="Copper">Copper (Cu)</option>
+                <option value="Aluminium">Aluminium (Al)</option>
+              </select>
+            </label>
+            <label title="Busbar height (width across the drawing plane): 3 to 5 in">Busbar height<select id="widthMm">
+              <option value="76.2">3 in (76.2 mm)</option>
+              <option value="88.9">3 1/2 in (88.9 mm)</option>
+              <option value="101.6">4 in (101.6 mm)</option>
+              <option value="114.3">4 1/2 in (114.3 mm)</option>
+              <option value="127">5 in (127 mm)</option>
+            </select></label>
+            <label title="Thickness is fixed for all busbars">Thickness<input type="text" id="thicknessMm" value="0.25 in (6.35 mm)" readonly disabled></label>
+            <label>Inner bend radius (<span class="unit">in</span>)<input type="number" id="bendRadiusMm" min="0" step="any"></label>
+            <label>K-factor<input type="number" id="kFactor" min="0" max="1" step="0.01"></label>
+            <p id="placementContext" class="placement-context" style="grid-column: 1 / -1"></p>
+            <label>Thickness side
+              <select id="thicknessSide">
+                <option value="Left">Left of line</option>
+                <option value="Right">Right of line</option>
+                <option value="Centred">Centred on line</option>
+              </select>
+            </label>
+            <label>Width placement
+              <select id="widthPlacement">
+                <option value="Centred">Centred on plane</option>
+                <option value="OneSide">Front side</option>
+                <option value="OtherSide">Back side</option>
+              </select>
+            </label>
+          </div>
+          <div class="btn-row" style="margin-bottom:10px">
+            <button id="flipThickness">Flip thickness <kbd>Num 5</kbd></button>
+            <button id="flipWidth">Flip width <kbd>Num 6</kbd></button>
+          </div>
+          <button id="createBusbar" class="primary wide">Create sheet-metal busbar</button>
+          <p class="hint">Check the 3D preview first. In SOLIDWORKS the dotted line shows the thickness side and the <b>W</b> arrow the width direction. After building, the busbar is checked against these choices and flipped automatically if needed.</p>
+        </div>
+        <div class="card">
+          <h3>Route</h3>
+          <div class="stats">
+            <div class="stat"><small>Segments</small><b id="segCount">0</b></div>
+            <div class="stat"><small>Total length</small><b id="total">-</b></div>
+            <div class="stat"><small>Overall horizontal</small><b id="overallH">-</b></div>
+            <div class="stat"><small>Overall vertical</small><b id="overallV">-</b></div>
+            <div class="stat"><small>Current angle</small><b id="angle">-</b></div>
+            <div class="stat"><small>Current length</small><b id="liveLen">-</b></div>
+            <div class="stat"><small>Mode</small><b id="segMode">-</b></div>
+            <div class="stat"><small>Snap</small><b id="snapKind">-</b></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Segments</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Name</th><th>Length</th><th>Angle</th><th>Bend</th></tr></thead>
+              <tbody id="segments"><tr><td class="empty" colspan="4">No segments yet</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Controls in SOLIDWORKS</h3>
+          <ul class="keys">
+            <li><kbd>Num 7</kbd> start selecting the plane → click face/plane (no points) → <kbd>Num 7</kbd> confirm. Or select it and press <kbd>Num 8</kbd>. <kbd>Num 9</kbd> releases it.</li>
+            <li>Left click starts the line. While drawing: <b>left click</b> = point + next segment <b>straight</b> (horizontal/vertical, dotted crosshair), <b>right click</b> = point + next segment <b>angled</b>.</li>
+            <li><kbd>Esc</kbd> or <kbd>Num 0</kbd> stops the line (clicks ignored until <kbd>Num 3</kbd> Continue or <kbd>Num 4</kbd> Clear). While selecting a plane, <kbd>Esc</kbd> cancels.</li>
+            <li><kbd>Num 1</kbd> / <kbd>Backspace</kbd> undo the last point, <kbd>Num 2</kbd> pauses.</li>
+            <li><kbd>Num +</kbd> reference mode → select → <kbd>Num Enter</kbd> ADD (repeat for more groups) → <kbd>Num +</kbd> done. <kbd>Num −</kbd> clears all. The cursor snaps ON POINT / ON LINE / ALIGNED.</li>
+            <li><kbd>Num *</kbd> turns point placing OFF/ON — when OFF, clicks only select in SOLIDWORKS.</li>
+            <li>Hotkeys work while the mouse is over the SOLIDWORKS model view, with NumLock on or off.</li>
+          </ul>
+          <p id="msg" style="margin:10px 0 0; font-size:12px">Waiting for SOLIDWORKS...</p>
+        </div>
+      </aside>
+    </div>
+  </div>
+  <script src="lib/three.min.js"></script>
+  <script src="lib/OrbitControls.js"></script>
+  <script>
+    // Minimisable sections: click a section heading to collapse / expand it (remembered between runs).
+    (() => {
+      document.querySelectorAll('.side > .card').forEach(card => card.classList.add('collapsible'));
+      const sections = [...document.querySelectorAll('.collapsible')];
+      const titleOf = section => section.firstElementChild.matches('h3') ? section.firstElementChild : section.firstElementChild.querySelector('h3');
+      let saved = {};
+      try { saved = JSON.parse(localStorage.getItem('busbarCollapsed') ?? '{}'); } catch { saved = {}; }
+      const save = () => {
+        const state = {};
+        sections.forEach(section => state[titleOf(section).textContent.trim()] = section.classList.contains('collapsed'));
+        try { localStorage.setItem('busbarCollapsed', JSON.stringify(state)); } catch { }
+      };
+      // Canvas and 3D preview size themselves on window resize.
+      const relayout = () => window.dispatchEvent(new Event('resize'));
+      sections.forEach(section => {
+        const title = titleOf(section);
+        if (!title) return;
+        title.classList.add('collapse-title');
+        title.title = 'Click to minimise / expand';
+        if (saved[title.textContent.trim()]) section.classList.add('collapsed');
+        title.addEventListener('click', () => { section.classList.toggle('collapsed'); save(); relayout(); });
+      });
+      const setAll = collapsed => { sections.forEach(section => section.classList.toggle('collapsed', collapsed)); save(); relayout(); };
+      document.getElementById('collapseAll').addEventListener('click', () => setAll(true));
+      document.getElementById('expandAll').addEventListener('click', () => setAll(false));
+    })();
+
+    const canvas = document.getElementById('cv');
+    const context = canvas.getContext('2d');
+    const drawStatus = document.getElementById('drawStatus');
+    const angleStep = document.getElementById('angleStep');
+    const lengthStep = document.getElementById('lengthStep');
+    const pauseEach = document.getElementById('pauseEach');
+    const mouseModes = document.getElementById('mouseModes');
+    const snapToReferences = document.getElementById('snapToReferences');
+    const showSegmentNames = document.getElementById('showSegmentNames');
+    const showOverallDimensions = document.getElementById('showOverallDimensions');
+    const nameOf = index => showSegmentNames.checked ? segName(index) + ' = ' : '';
+    const alignToModelAxes = document.getElementById('alignToModelAxes');
+    const refLineOffset = document.getElementById('refLineOffset');
+    let refLineOffsetMm = 0;
+    let lastRefListKey = '';
+
+    // Reference group list: per-group on/off and delete (event delegation).
+    document.getElementById('refList').addEventListener('change', event => {
+      const id = Number(event.target.dataset.id);
+      if (event.target.matches('input[type=checkbox]')) send({ command: 'referenceEnabled', id, enabled: event.target.checked });
+    });
+    document.getElementById('refList').addEventListener('click', event => {
+      const button = event.target.closest('button[data-remove]');
+      if (button) send({ command: 'removeReference', id: Number(button.dataset.remove) });
+    });
+
+    function renderReferenceList(groups) {
+      const key = JSON.stringify(groups ?? []);
+      if (key === lastRefListKey) return;
+      lastRefListKey = key;
+      const list = document.getElementById('refList');
+      list.innerHTML = '';
+      (groups ?? []).forEach(group => {
+        const row = document.createElement('label');
+        row.className = 'ref-row' + (group.enabled ? '' : ' disabled');
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.checked = group.enabled;
+        check.dataset.id = group.id;
+        const name = document.createElement('b');
+        name.textContent = group.name;
+        const summary = document.createElement('span');
+        summary.textContent = group.summary;
+        const remove = document.createElement('button');
+        remove.textContent = '✕';
+        remove.title = 'Remove ' + group.name;
+        remove.dataset.remove = group.id;
+        row.append(check, name, summary, remove);
+        list.appendChild(row);
+      });
+    }
+    // Profiles: click a row to activate, ✎ renames, ✕ deletes.
+    let lastProfileListKey = '';
+    document.getElementById('profileList').addEventListener('click', event => {
+      const rename = event.target.closest('button[data-rename]');
+      const remove = event.target.closest('button[data-delete]');
+      const row = event.target.closest('[data-profile]');
+      if (rename) {
+        const name = prompt('Profile name', rename.dataset.name);
+        if (name && name.trim()) send({ command: 'renameProfile', id: Number(rename.dataset.rename), name: name.trim() });
+      } else if (remove) {
+        if (confirm(`Delete ${remove.dataset.name}?`)) send({ command: 'deleteProfile', id: Number(remove.dataset.delete) });
+      } else if (row) {
+        send({ command: 'selectProfile', id: Number(row.dataset.profile) });
+      }
+    });
+
+    function renderProfileList(profiles) {
+      const key = JSON.stringify([profiles ?? [], units]);
+      if (key === lastProfileListKey) return;
+      lastProfileListKey = key;
+      const list = document.getElementById('profileList');
+      list.innerHTML = '';
+      (profiles ?? []).forEach(profile => {
+        const row = document.createElement('div');
+        row.className = 'ref-row profile-row' + (profile.active ? ' active' : '');
+        row.dataset.profile = profile.id;
+        row.title = profile.active ? 'Active profile' : 'Click to make this profile active';
+        const name = document.createElement('b');
+        name.textContent = profile.name;
+        const summary = document.createElement('span');
+        summary.textContent = profile.segments
+          ? `${profile.segments} segment(s) · ${len(profile.totalLengthMm)}${profile.active ? ' · active' : ''}`
+          : (profile.active ? 'empty · active' : 'empty');
+        const rename = document.createElement('button');
+        rename.textContent = '✎';
+        rename.title = 'Rename';
+        rename.dataset.rename = profile.id;
+        rename.dataset.name = profile.name;
+        const remove = document.createElement('button');
+        remove.textContent = '✕';
+        remove.title = 'Delete ' + profile.name;
+        remove.dataset.delete = profile.id;
+        remove.dataset.name = profile.name;
+        row.append(name, summary, rename, remove);
+        list.appendChild(row);
+      });
+    }
+
+    let canvasWidth = canvas.width;
+    let canvasHeight = canvas.height;
+    let lastViewWidth = 1;
+    let lastViewHeight = 1;
+    let latestData = null;
+    let dragPreview = null;
+    let settingsSynced = false;
+    let lastSegmentsKey = '';
+
+    const send = message => window.chrome?.webview?.postMessage(message);
+    const fmt = (value, digits = 1) => Number(value).toFixed(digits).replace(/\.0+$/, '');
+    const signed = value => (value > 0 ? '+' : '') + fmt(value);
+
+    // ---- Units: everything from/to the app is in mm; the page shows inches or mm.
+    const MM_PER_INCH = 25.4;
+    const unitsSelect = document.getElementById('units');
+    let units = 'in';
+    const LENGTH_STEPS = {
+      in: [[0, 'Off'], [MM_PER_INCH / 16, '1/16 in'], [MM_PER_INCH / 8, '1/8 in'], [MM_PER_INCH / 4, '1/4 in'], [MM_PER_INCH / 2, '1/2 in'], [MM_PER_INCH, '1 in']],
+      mm: [[0, 'Off'], [1, '1 mm'], [5, '5 mm'], [10, '10 mm']],
+    };
+    const toMm = value => units === 'in' ? value * MM_PER_INCH : value;
+    const fromMm = mm => units === 'in' ? mm / MM_PER_INCH : mm;
+    // Segment names: A, B, C, … Z, AA, AB, …
+    const segName = index => (index >= 26 ? segName(Math.floor(index / 26) - 1) : '') + String.fromCharCode(65 + index % 26);
+    const trim = (value, digits) => String(Number(Number(value).toFixed(digits)));
+    const len = mm => units === 'in' ? `${trim(mm / MM_PER_INCH, 3)} in` : `${trim(mm, 1)} mm`;
+
+    const lengthInputs = ['bendRadiusMm'].map(id => document.getElementById(id));
+    const busbarHeight = document.getElementById('widthMm'); // busbar height = width across the plane, 3–5 in
+    const selectBusbarHeight = mm => {
+      const options = [...busbarHeight.options].map(option => Number(option.value));
+      const nearest = options.reduce((best, value) => Math.abs(value - mm) < Math.abs(best - mm) ? value : best, options[0]);
+      busbarHeight.value = String(nearest);
+    };
+    const kFactor = document.getElementById('kFactor');
+    const widthPlacement = document.getElementById('widthPlacement');
+    const thicknessSide = document.getElementById('thicknessSide');
+    const material = document.getElementById('material');
+
+    function fillLengthSteps(selectedMm) {
+      lengthStep.innerHTML = '';
+      LENGTH_STEPS[units].forEach(([mm, text]) => lengthStep.add(new Option(text, String(mm))));
+      const match = LENGTH_STEPS[units].find(([mm]) => Math.abs(mm - selectedMm) < 1e-6);
+      lengthStep.value = String(match ? match[0] : 0);
+    }
+
+    function applyUnits(newUnits, lengthsMm) {
+      units = newUnits;
+      unitsSelect.value = units;
+      document.querySelectorAll('.unit').forEach(element => element.textContent = units);
+      lengthInputs.forEach((input, i) => input.value = trim(fromMm(lengthsMm[i]), units === 'in' ? 4 : 2));
+      if (latestData?.planeOffsetMm != null) planeOffset.value = trim(fromMm(latestData.planeOffsetMm), units === 'in' ? 4 : 2);
+      refLineOffset.value = trim(fromMm(refLineOffsetMm), units === 'in' ? 4 : 2);
+      lastSegmentsKey = '';
+    }
+
+    function sendSettings() {
+      const message = { command: 'settings', units, angleStep: Number(angleStep.value), lengthStepMm: Number(lengthStep.value),
+        pauseAfterEachPoint: pauseEach.checked, showSegmentNames: showSegmentNames.checked, showOverallDimensions: showOverallDimensions.checked, mouseModes: mouseModes.checked, snapToReferences: snapToReferences.checked, alignToModelAxes: alignToModelAxes.checked, widthPlacement: widthPlacement.value, thicknessSide: thicknessSide.value, material: material.value };
+      lengthInputs.forEach(input => { if (input.value !== '' && Number(input.value) > 0) message[input.id] = toMm(Number(input.value)); });
+      message.widthMm = Number(busbarHeight.value);
+      if (kFactor.value !== '' && kFactor.checkValidity()) message.kFactor = Number(kFactor.value);
+      if (refLineOffset.value !== '' && Number(refLineOffset.value) >= 0) {
+        refLineOffsetMm = toMm(Number(refLineOffset.value));
+        message.refLineOffsetMm = refLineOffsetMm;
+      }
+      send(message);
+    }
+
+    unitsSelect.addEventListener('change', () => {
+      const currentMm = lengthInputs.map(input => toMm(Number(input.value)));
+      if (refLineOffset.value !== '' && Number(refLineOffset.value) >= 0) refLineOffsetMm = toMm(Number(refLineOffset.value));
+      const stepMm = Number(lengthStep.value);
+      applyUnits(unitsSelect.value, currentMm);
+      fillLengthSteps(stepMm);
+      sendSettings();
+      draw(latestData);
+      renderPanel(latestData);
+    });
+    [angleStep, lengthStep, busbarHeight, pauseEach, showSegmentNames, showOverallDimensions, mouseModes, snapToReferences, alignToModelAxes, refLineOffset, material, widthPlacement, thicknessSide, kFactor, ...lengthInputs].forEach(control => control.addEventListener('change', sendSettings));
+    fillLengthSteps(0);
+    ['flipThickness', 'flipWidth'].forEach(id => document.getElementById(id).addEventListener('click', () => send({ command: id })));
+    ['undo', 'pause', 'finish', 'continue', 'clear', 'pickPlane', 'cancelPick', 'useSelectedPlane', 'releasePlane', 'pickReferences', 'addReferences', 'cancelReferences', 'clearReferences', 'togglePlacing', 'createSketch', 'createBusbar', 'newProfile', 'createAllBusbars'].forEach(id =>
+      document.getElementById(id).addEventListener('click', () => send({ command: id })));
+    const editButton = document.getElementById('editMode');
+    editButton.addEventListener('click', () => send({ command: 'editMode', enabled: !latestData?.editMode }));
+    document.getElementById('lineOffsetRoute').addEventListener('click', () => {
+      if (refLineOffset.value === '' || !(Number(refLineOffset.value) >= 0)) return;
+      refLineOffsetMm = toMm(Number(refLineOffset.value));
+      send({ command: 'lineOffsetRoute', offsetMm: refLineOffsetMm });
+    });
+    document.getElementById('lineOffsetFlip').addEventListener('click', () => send({ command: 'lineOffsetFlip' }));
+    document.getElementById('resetAll').addEventListener('click', () => {
+      if (confirm('Reset all? This deletes every profile, all reference geometry and the drawing plane. Busbar size and settings are kept.')) send({ command: 'resetAll' });
+    });
+    document.getElementById('applyPlaneOffset').addEventListener('click', () => {
+      if (planeOffset.value !== '' && Number.isFinite(Number(planeOffset.value))) {
+        send({ command: 'planeOffset', offsetMm: toMm(Number(planeOffset.value)) });
+      }
+    });
+    const planeOffset = document.getElementById('planeOffset');
+
+    function viewportTransform(data) {
+      const width = data?.modelViewWidth > 0 ? data.modelViewWidth : lastViewWidth;
+      const height = data?.modelViewHeight > 0 ? data.modelViewHeight : lastViewHeight;
+      const scale = Math.min(canvasWidth / width, canvasHeight / height);
+      return { width, height, scale, offsetX: (canvasWidth - width * scale) / 2, offsetY: (canvasHeight - height * scale) / 2 };
+    }
+
+    function canvasPoint(point, t) {
+      return { x: t.offsetX + point.x * t.width * t.scale, y: t.offsetY + point.y * t.height * t.scale };
+    }
+
+    function canvasNormalizedPoint(event) {
+      const bounds = canvas.getBoundingClientRect();
+      const t = viewportTransform(latestData);
+      const x = event.clientX - bounds.left;
+      const y = event.clientY - bounds.top;
+      if (x < t.offsetX || x > t.offsetX + t.width * t.scale
+          || y < t.offsetY || y > t.offsetY + t.height * t.scale) return null;
+      return { x: (x - t.offsetX) / (t.width * t.scale), y: (y - t.offsetY) / (t.height * t.scale) };
+    }
+
+    function label(text, x, y) {
+      context.font = '600 12px Segoe UI, Arial, sans-serif';
+      const width = context.measureText(text).width;
+      context.fillStyle = 'rgba(11,18,32,.85)';
+      context.fillRect(x - 3, y - 13, width + 6, 17);
+      context.fillStyle = '#e8eef7';
+      context.fillText(text, x, y);
+    }
+
+    function draw(data) {
+      context.clearRect(0, 0, canvasWidth, canvasHeight);
+      const points = data?.routePoints ?? [];
+      const displayPoints = points.map((point, index) => dragPreview?.index === index ? dragPreview.point : point);
+      const segments = data?.segments ?? [];
+      const livePoint = data?.livePoint ?? null;
+      const t = viewportTransform(data);
+
+      context.strokeStyle = 'rgba(145,162,186,.25)';
+      context.strokeRect(t.offsetX + .5, t.offsetY + .5, t.width * t.scale - 1, t.height * t.scale - 1);
+
+      context.lineCap = 'round';
+      context.lineJoin = 'round';
+
+      // Other (stored) profiles, muted, with their names.
+      (data?.otherProfiles ?? []).forEach(other => {
+        context.strokeStyle = 'rgba(200,140,80,.55)';
+        context.lineWidth = 2.5;
+        context.beginPath();
+        other.points.forEach((point, index) => {
+          const mapped = canvasPoint(point, t);
+          index === 0 ? context.moveTo(mapped.x, mapped.y) : context.lineTo(mapped.x, mapped.y);
+        });
+        context.stroke();
+        if (other.points.length) {
+          const first = canvasPoint(other.points[0], t);
+          label(other.name, first.x + 8, first.y - 10);
+        }
+      });
+
+      context.strokeStyle = '#f2c36b';
+      context.lineWidth = 4;
+      context.beginPath();
+      displayPoints.forEach((point, index) => {
+        const mapped = canvasPoint(point, t);
+        index === 0 ? context.moveTo(mapped.x, mapped.y) : context.lineTo(mapped.x, mapped.y);
+      });
+      context.stroke();
+
+      if (data?.drawing && points.length > 0 && livePoint) {
+        const start = canvasPoint(points[points.length - 1], t);
+        const end = canvasPoint(livePoint, t);
+        context.setLineDash([8, 6]);
+        context.lineWidth = 2.5;
+        context.beginPath();
+        context.moveTo(start.x, start.y);
+        context.lineTo(end.x, end.y);
+        context.stroke();
+        context.setLineDash([]);
+      }
+
+      displayPoints.forEach((point, index) => {
+        const mapped = canvasPoint(point, t);
+        context.beginPath();
+        context.arc(mapped.x, mapped.y, index === 0 ? 6 : 4, 0, Math.PI * 2);
+        context.fillStyle = index === 0 ? '#37d27d' : '#ffc15c';
+        context.fill();
+      });
+
+      for (let i = 1; i < points.length && i - 1 < segments.length; i++) {
+        const a = canvasPoint(displayPoints[i - 1], t);
+        const b = canvasPoint(displayPoints[i], t);
+        label(`${nameOf(i - 1)}${len(segments[i - 1].lengthMm)}`, (a.x + b.x) / 2 + 8, (a.y + b.y) / 2 - 6);
+      }
+
+      if (data?.cursorPoint) {
+        const cursor = canvasPoint(data.cursorPoint, t);
+        context.strokeStyle = '#46b3ff';
+        context.lineWidth = 1.5;
+        context.beginPath();
+        context.moveTo(cursor.x - 8, cursor.y);
+        context.lineTo(cursor.x + 8, cursor.y);
+        context.moveTo(cursor.x, cursor.y - 8);
+        context.lineTo(cursor.x, cursor.y + 8);
+        context.stroke();
+        if (data.liveLengthMm != null && data.angle != null) {
+          label(`${nameOf(segments.length)}${len(data.liveLengthMm)} @ ${fmt(data.angle)}°`, cursor.x + 12, cursor.y + 22);
+        }
+      } else if (points.length === 0) {
+        context.fillStyle = '#f2c36b';
+        context.font = '14px Segoe UI, Arial, sans-serif';
+        context.fillText('Click the SOLIDWORKS model to start the busbar', 18, 28);
+      }
+    }
+
+    function renderPanel(data) {
+      const segments = data?.segments ?? [];
+      document.getElementById('segCount').textContent = segments.length;
+      document.getElementById('total').textContent = segments.length ? len(data.totalLengthMm) : '-';
+      document.getElementById('overallH').textContent = data?.overallHorizontalMm != null ? len(data.overallHorizontalMm) : '-';
+      document.getElementById('overallV').textContent = data?.overallVerticalMm != null ? len(data.overallVerticalMm) : '-';
+      document.getElementById('angle').textContent = data?.angle == null ? '-' : `${fmt(data.angle)}°`;
+      document.getElementById('liveLen').textContent = data?.liveLengthMm == null ? '-' : len(data.liveLengthMm);
+      const refs = data?.references;
+      const refPicking = !!refs?.picking;
+      const refCount = (refs?.groups ?? []).length;
+      renderReferenceList(refs?.groups);
+      renderProfileList(data?.profiles);
+
+      const placing = data?.placingPoints === true;
+      const placingButton = document.getElementById('togglePlacing');
+      placingButton.className = 'placing ' + (placing ? 'on' : 'off');
+      document.getElementById('placingLabel').textContent = placing ? 'Placing points: ON'
+        : (refs?.picking || data?.pickingPlane) ? 'Placing points: OFF (selecting)' : data?.editMode ? 'Placing points: OFF (editing)' : 'Placing points: OFF';
+      const refStatus = document.getElementById('refStatus');
+      refStatus.className = 'plane-status' + (refPicking ? ' picking' : refCount ? ' locked' : '');
+      refStatus.textContent = refPicking ? `Reference mode — select, then ADD (Num Enter). ${refCount} group(s) so far. Num + = Done`
+        : refCount ? `${refCount} group(s) · ${refs.points} point(s), ${refs.lines} line(s) active` : 'No references — Num + to add';
+      document.getElementById('refLabel').textContent = refPicking ? 'Done' : 'Reference mode';
+      document.getElementById('pickReferences').classList.toggle('active', refPicking);
+      document.getElementById('cancelReferences').hidden = !refPicking;
+      document.getElementById('clearReferences').disabled = !refCount;
+      document.getElementById('snapKind').textContent =
+        ({ point: 'ON POINT', line: 'ON LINE', offset: `OFFSET ${len(data?.settings?.refLineOffsetMm ?? 0)}`, track: 'ALIGNED' })[refs?.snap] ?? '-';
+      document.getElementById('segMode').textContent =data?.segmentMode === 'straight' ? 'STRAIGHT' : data?.segmentMode === 'angle' ? 'ANGLE' : '-';
+      drawStatus.textContent = data?.routeMessage ?? 'Waiting for SOLIDWORKS model view.';
+      document.getElementById('msg').textContent = data?.message ?? '';
+
+      const hasRoute = (data?.routePoints ?? []).length > 0;
+      editButton.textContent = data?.editMode ? 'Done editing' : 'Edit route points';
+      editButton.classList.toggle('active', !!data?.editMode);
+      editButton.disabled = !hasRoute && !data?.editMode;
+      canvas.classList.toggle('editing', !!data?.editMode);
+      document.getElementById('applyPlaneOffset').disabled = !data?.planeLocked;
+      document.getElementById('lineOffsetRoute').disabled = (data?.routePoints ?? []).length < 2 || !(refs?.lines > 0);
+      document.getElementById('lineOffsetFlip').disabled = !data?.settings?.lineOffsetApplied;
+      if (data?.planeOffsetMm != null && document.activeElement !== planeOffset) {
+        planeOffset.value = trim(fromMm(data.planeOffsetMm), units === 'in' ? 4 : 2);
+      }
+      document.getElementById('undo').disabled = !hasRoute;
+      document.getElementById('clear').disabled = !hasRoute;
+      document.getElementById('pause').disabled = !data?.drawing;
+      document.getElementById('finish').disabled = !hasRoute || data?.state === 'finished';
+      document.getElementById('continue').disabled = !hasRoute || data?.state === 'drawing';
+      document.getElementById('releasePlane').disabled = !data?.planeLocked;
+
+      const planeStatus = document.getElementById('planeStatus');
+      const picking = !!data?.pickingPlane;
+      planeStatus.className = 'plane-status' + (picking ? ' picking' : data?.planeLocked ? ' locked' : '');
+      planeStatus.textContent = picking
+        ? (data.pickSelection == null ? 'Selecting… click a flat face or plane, then press Num 7'
+          : data.pickSelection === 'not flat' ? 'Selection is not flat — pick a flat face or plane'
+          : `Selected: ${data.pickSelection} — press Num 7 to confirm`)
+        : data?.planeLocked ? `Drawing on: ${data.planeName || 'plane'}` : 'No plane selected (first click picks the face)';
+      document.getElementById('pickPlane').classList.toggle('active', picking);
+      document.getElementById('pickLabel').textContent = picking ? 'Confirm plane' : 'Pick face / plane';
+      document.getElementById('cancelPick').hidden = !picking;
+      document.getElementById('createSketch').disabled = segments.length === 0;
+      document.getElementById('createBusbar').disabled = segments.length === 0;
+
+      const key = JSON.stringify(segments);
+      if (key !== lastSegmentsKey) {
+        lastSegmentsKey = key;
+        const body = document.getElementById('segments');
+        body.innerHTML = '';
+        if (!segments.length) {
+          body.innerHTML = '<tr><td class="empty" colspan="4">No segments yet</td></tr>';
+        }
+        segments.forEach((segment, index) => {
+          const row = document.createElement('tr');
+          [segName(index), len(segment.lengthMm), `${fmt(segment.angleDegrees)}°`,
+            segment.bendDegrees == null ? '–' : `${signed(segment.bendDegrees)}°`]
+            .forEach(value => { const cell = document.createElement('td'); cell.textContent = value; row.appendChild(cell); });
+          body.appendChild(row);
+        });
+      }
+
+      if (!settingsSynced && data?.settings) {
+        settingsSynced = true;
+        angleStep.value = String(data.settings.angleStep);
+        pauseEach.checked = !!data.settings.pauseAfterEachPoint;
+        showSegmentNames.checked = data.settings.showSegmentNames !== false;
+        showOverallDimensions.checked = data.settings.showOverallDimensions !== false;
+        mouseModes.checked = !!data.settings.mouseModes;
+        snapToReferences.checked = data.settings.snapToReferences !== false;
+        alignToModelAxes.checked = data.settings.alignToModelAxes !== false;
+        refLineOffsetMm = data.settings.refLineOffsetMm ?? 0;
+        applyUnits(data.settings.units === 'mm' ? 'mm' : 'in', lengthInputs.map(input => data.settings[input.id]));
+        selectBusbarHeight(data.settings.widthMm);
+        fillLengthSteps(data.settings.lengthStepMm);
+        kFactor.value = data.settings.kFactor;
+        material.value = data.settings.material;
+      }
+
+      // Sides can also be flipped from SOLIDWORKS (Num 5 / Num 6): keep the selects in sync.
+      if (data?.settings) {
+        if (document.activeElement !== widthPlacement) widthPlacement.value = data.settings.widthPlacement;
+        if (document.activeElement !== thicknessSide) thicknessSide.value = data.settings.thicknessSide;
+        const context = document.getElementById('placementContext');
+        context.className = 'placement-context' + (data.settings.inAssembly ? ' assembly' : '');
+        context.innerHTML = data.settings.inAssembly
+          ? '<b>Assembly placement</b> — sides below are used when placing busbars in assemblies (aligned with the route there). Remembered separately from parts.'
+          : '<b>Part design</b> — sides below are used when building in a part. Assemblies keep their own sides.';
+      }
+    }
+
+    canvas.addEventListener('pointerdown', event => {
+      if (!latestData?.editMode || !latestData.routePoints?.length) return;
+      const position = canvasNormalizedPoint(event);
+      if (!position) return;
+      const t = viewportTransform(latestData);
+      let nearest = -1;
+      let nearestDistance = 12;
+      latestData.routePoints.forEach((point, index) => {
+        const mapped = canvasPoint(point, t);
+        const distance = Math.hypot(mapped.x - (event.clientX - canvas.getBoundingClientRect().left),
+          mapped.y - (event.clientY - canvas.getBoundingClientRect().top));
+        if (distance < nearestDistance) {
+          nearest = index;
+          nearestDistance = distance;
+        }
+      });
+      if (nearest < 0) {
+        // Not on a vertex: a click on a segment moves it to the reference-line offset.
+        const bounds = canvas.getBoundingClientRect();
+        const px = event.clientX - bounds.left, py = event.clientY - bounds.top;
+        let segment = -1, segmentDistance = 8;
+        const pts = latestData.routePoints.map(point => canvasPoint(point, t));
+        for (let i = 0; i + 1 < pts.length; i++) {
+          const dx = pts[i + 1].x - pts[i].x, dy = pts[i + 1].y - pts[i].y;
+          const lengthSquared = dx * dx + dy * dy;
+          if (lengthSquared < 1e-6) continue;
+          const s = Math.max(0, Math.min(1, ((px - pts[i].x) * dx + (py - pts[i].y) * dy) / lengthSquared));
+          const distance = Math.hypot(pts[i].x + dx * s - px, pts[i].y + dy * s - py);
+          if (distance < segmentDistance) { segment = i; segmentDistance = distance; }
+        }
+        if (segment >= 0) send({ command: 'offsetSegment', index: segment });
+        return;
+      }
+      event.preventDefault();
+      canvas.setPointerCapture(event.pointerId);
+      dragPreview = { index: nearest, point: position, pointerId: event.pointerId };
+      draw(latestData);
+    });
+    canvas.addEventListener('pointermove', event => {
+      if (dragPreview?.pointerId !== event.pointerId) return;
+      const position = canvasNormalizedPoint(event);
+      if (position) {
+        dragPreview.point = position;
+        draw(latestData);
+      }
+    });
+    const finishDrag = (event, commit) => {
+      if (dragPreview?.pointerId !== event.pointerId) return;
+      if (commit) send({ command: 'movePoint', index: dragPreview.index, x: dragPreview.point.x, y: dragPreview.point.y });
+      dragPreview = null;
+      draw(latestData);
+    };
+    canvas.addEventListener('pointerup', event => finishDrag(event, true));
+    canvas.addEventListener('pointercancel', event => finishDrag(event, false));
+
+    function resizeCanvas() {
+      const bounds = canvas.getBoundingClientRect();
+      canvasWidth = bounds.width;
+      canvasHeight = bounds.height;
+      const scale = window.devicePixelRatio || 1;
+      const pixelWidth = Math.max(1, Math.round(canvasWidth * scale));
+      const pixelHeight = Math.max(1, Math.round(canvasHeight * scale));
+      if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+        canvas.width = pixelWidth;
+        canvas.height = pixelHeight;
+      }
+      context.setTransform(scale, 0, 0, scale, 0, 0);
+      draw(latestData);
+    }
+
+    window.addEventListener('resize', resizeCanvas);
+    new ResizeObserver(resizeCanvas).observe(canvas);
+    resizeCanvas();
+    renderPanel(null);
+
+    if (window.chrome?.webview) {
+      // Updates arrive every 40 ms. Only the newest one is rendered, once per animation frame,
+      // so a slow frame never builds up a backlog of stale updates.
+      let frameQueued = false;
+      window.chrome.webview.addEventListener('message', event => {
+        latestData = event.data;
+        if (latestData.modelViewWidth > 0 && latestData.modelViewHeight > 0) {
+          lastViewWidth = latestData.modelViewWidth;
+          lastViewHeight = latestData.modelViewHeight;
+        }
+        if (frameQueued) return;
+        frameQueued = true;
+        requestAnimationFrame(() => {
+          frameQueued = false;
+          renderPanel(latestData);
+          draw(latestData);
+          preview.update(latestData);
+        });
+      });
+    }
+  </script>
+  <script>
+    // ===== 3D busbar preview (three.js) =====
+    // Works in drawing-plane coordinates (mm): X = plane horizontal (screen-right when the plane was
+    // picked), Y = plane vertical (screen-up), Z = plane front (towards the viewer). The same
+    // conventions are used by the app when it builds and checks the SOLIDWORKS Base Flange.
+    const preview = (() => {
+      const host = document.getElementById('preview3d');
+      const empty = document.getElementById('previewEmpty');
+      const info = document.getElementById('previewInfo');
+      if (!window.THREE || !THREE.OrbitControls) {
+        empty.textContent = '3D preview unavailable (three.js did not load).';
+        return { update() {} };
+      }
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setPixelRatio(window.devicePixelRatio || 1);
+      host.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 1e6);
+      camera.up.set(0, 1, 0);
+      const controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = false;
+      controls.addEventListener('change', render);
+
+      scene.add(new THREE.HemisphereLight(0xdde8ff, 0x203040, 0.85));
+      const sun = new THREE.DirectionalLight(0xffffff, 0.9);
+      scene.add(sun);
+      scene.add(camera);
+      camera.add(sun);
+      sun.position.set(1, 1.5, 2);
+
+      const METAL_LOOKS = {
+        Copper: { color: 0xb87333, edge: 0x5a2c0c, metalness: 0.55, roughness: 0.38 },
+        Aluminium: { color: 0xc7ccd4, edge: 0x5d6670, metalness: 0.6, roughness: 0.35 },
+      };
+      const copper = new THREE.MeshStandardMaterial({ color: 0xc87533, metalness: 0.55, roughness: 0.38, side: THREE.DoubleSide });
+      const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x5a2c0c });
+      const routeMaterial = new THREE.LineBasicMaterial({ color: 0xf2c36b });
+      const liveMaterial = new THREE.LineDashedMaterial({ color: 0xf2c36b, dashSize: 6, gapSize: 4 });
+
+      const group = new THREE.Group();
+      scene.add(group);
+      let lastKey = '';
+      let lastBuild = 0;
+      let rebuildTimer = 0;
+      let bounds = null;
+      let hasFitted = false;
+
+      function resize() {
+        const width = host.clientWidth || 1;
+        const height = host.clientHeight || 1;
+        renderer.setSize(width, height, false);
+        camera.aspect = width / height;
+        camera.updateProjectionMatrix();
+        render();
+      }
+      new ResizeObserver(resize).observe(host);
+
+      function render() { renderer.render(scene, camera); }
+
+      // ---- geometry helpers (2D, mm)
+      const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y });
+      const add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y });
+      const mul = (a, s) => ({ x: a.x * s, y: a.y * s });
+      const length = a => Math.hypot(a.x, a.y);
+      const unit = a => { const l = length(a) || 1; return { x: a.x / l, y: a.y / l }; };
+      const leftNormal = d => { const u = unit(d); return { x: -u.y, y: u.x }; };
+
+      function offsetPolyline(points, offset) {
+        return points.map((p, i) => {
+          if (i === 0) return add(p, mul(leftNormal(sub(points[1], p)), offset));
+          if (i === points.length - 1) return add(p, mul(leftNormal(sub(p, points[i - 1])), offset));
+          const n1 = leftNormal(sub(p, points[i - 1]));
+          const n2 = leftNormal(sub(points[i + 1], p));
+          const denominator = 1 + n1.x * n2.x + n1.y * n2.y;
+          return denominator < 0.05 ? add(p, mul(n2, offset)) : add(p, mul(add(n1, n2), offset / denominator));
+        });
+      }
+
+      /** Centreline with tangent arcs at the corners, sampled as {p, d} (position, unit direction). */
+      function filletedSamples(points, radius) {
+        const samples = [];
+        let cursor = points[0];
+        const push = (p, d) => samples.push({ p, d });
+        push(points[0], unit(sub(points[1], points[0])));
+        for (let i = 1; i < points.length - 1; i++) {
+          const incoming = sub(points[i], points[i - 1]);
+          const outgoing = sub(points[i + 1], points[i]);
+          const a = unit(incoming), b = unit(outgoing);
+          const turn = Math.acos(Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y)));
+          if (turn < 1e-4 || turn > Math.PI - 1e-3) {
+            push(points[i], a); push(points[i], b); cursor = points[i];
+            continue;
+          }
+          let tangent = radius * Math.tan(turn / 2);
+          const limit = Math.min(length(incoming) * (i - 1 === 0 ? 0.98 : 0.49), length(outgoing) * (i + 1 === points.length - 1 ? 0.98 : 0.49));
+          let r = radius;
+          if (tangent > limit) { tangent = limit; r = tangent / Math.tan(turn / 2); }
+          const start = sub(points[i], mul(a, tangent));
+          push(start, a);
+          const sign = a.x * b.y - a.y * b.x > 0 ? 1 : -1; // left turn = +1
+          const centre = add(start, mul({ x: -a.y, y: a.x }, sign * r));
+          const steps = Math.max(4, Math.ceil(turn / (Math.PI / 36)));
+          const startAngle = Math.atan2(start.y - centre.y, start.x - centre.x);
+          for (let s = 1; s <= steps; s++) {
+            const angle = startAngle + sign * turn * s / steps;
+            const p = { x: centre.x + r * Math.cos(angle), y: centre.y + r * Math.sin(angle) };
+            const da = Math.atan2(a.y, a.x) + sign * turn * s / steps;
+            push(p, { x: Math.cos(da), y: Math.sin(da) });
+          }
+          cursor = samples[samples.length - 1].p;
+        }
+        const last = points[points.length - 1];
+        push(last, unit(sub(last, points[points.length - 2])));
+        return samples;
+      }
+
+      /** Rectangular bar (thickness in plane × width along Z) swept along the filleted centreline. */
+      function buildBarGeometry(points, s) {
+        const t = s.thicknessMm, w = s.widthMm;
+        const centreOffset = s.thicknessSide === 'Right' ? -t / 2 : s.thicknessSide === 'Centred' ? 0 : t / 2;
+        const centre = offsetPolyline(points, centreOffset);
+        const samples = filletedSamples(centre, s.bendRadiusMm + t / 2);
+        const [z0, z1] = s.widthPlacement === 'OneSide' ? [0, w] : s.widthPlacement === 'OtherSide' ? [-w, 0] : [-w / 2, w / 2];
+
+        const rings = samples.map(({ p, d }) => {
+          const n = { x: -d.y, y: d.x };
+          const l = add(p, mul(n, t / 2)), r = sub(p, mul(n, t / 2));
+          return [[l.x, l.y, z0], [r.x, r.y, z0], [r.x, r.y, z1], [l.x, l.y, z1]];
+        });
+
+        const positions = [];
+        const quad = (a, b, c, d) => positions.push(...a, ...b, ...c, ...a, ...c, ...d);
+        for (let i = 1; i < rings.length; i++) {
+          const A = rings[i - 1], B = rings[i];
+          for (let k = 0; k < 4; k++) quad(A[k], B[k], B[(k + 1) % 4], A[(k + 1) % 4]);
+        }
+        const first = rings[0], last = rings[rings.length - 1];
+        quad(first[0], first[3], first[2], first[1]);
+        quad(last[0], last[1], last[2], last[3]);
+
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geometry.computeVertexNormals();
+        return geometry;
+      }
+
+      function clear() {
+        while (group.children.length) {
+          const child = group.children[group.children.length - 1];
+          group.remove(child);
+          child.geometry?.dispose();
+        }
+      }
+
+      function line(points, material, z = 0) {
+        const geometry = new THREE.BufferGeometry().setFromPoints(points.map(p => new THREE.Vector3(p.x, p.y, z)));
+        const object = new THREE.Line(geometry, material);
+        if (material.isLineDashedMaterial) object.computeLineDistances();
+        return object;
+      }
+
+      function setView(kind) {
+        if (!bounds) return;
+        const centre = bounds.getCenter(new THREE.Vector3());
+        const size = bounds.getSize(new THREE.Vector3()).length() || 100;
+        const distance = size * 1.6;
+        const direction = kind === 'front' ? new THREE.Vector3(0, 0, 1)
+          : kind === 'top' ? new THREE.Vector3(0, 1, 0.0001)
+          : new THREE.Vector3(0.9, 0.7, 1.1);
+        camera.position.copy(centre).add(direction.normalize().multiplyScalar(distance));
+        camera.near = distance / 1000;
+        camera.far = distance * 100;
+        camera.updateProjectionMatrix();
+        controls.target.copy(centre);
+        controls.update();
+        render();
+      }
+      document.getElementById('viewFront').addEventListener('click', () => setView('front'));
+      document.getElementById('viewIso').addEventListener('click', () => setView('iso'));
+      document.getElementById('viewTop').addEventListener('click', () => setView('top'));
+      document.getElementById('showPlane').addEventListener('change', () => { lastKey = ''; update(latestData); });
+
+      function update(data) {
+        const raw = (data?.localPointsMm ?? []).map(p => ({ x: p.x, y: p.y }));
+        const s = data?.settings;
+        const showPlane = document.getElementById('showPlane').checked;
+        const key = JSON.stringify([raw, data?.planeOffsetMm, s?.widthMm, s?.thicknessMm, s?.bendRadiusMm, s?.thicknessSide, s?.widthPlacement, s?.material, data?.localIncludesLive, showPlane, units]);
+        if (key === lastKey) return;
+
+        // Rebuilding the mesh is the heaviest dashboard work: at most ~8 times per second while
+        // the cursor moves, with a trailing rebuild so the last position is always shown.
+        const now = performance.now();
+        if (now - lastBuild < 120) {
+          if (!rebuildTimer) rebuildTimer = setTimeout(() => { rebuildTimer = 0; update(latestData); }, 120 - (now - lastBuild));
+          return;
+        }
+        lastBuild = now;
+        lastKey = key;
+
+        clear();
+        const points = raw.filter((p, i) => i === 0 || length(sub(p, raw[i - 1])) > 1e-3);
+        empty.hidden = points.length >= 2;
+        if (points.length < 2 || !s) { bounds = null; hasFitted = false; render(); return; }
+
+        // Same colours as the SOLIDWORKS part: copper, or light silver for aluminium.
+        const look = METAL_LOOKS[s.material] ?? METAL_LOOKS.Copper;
+        copper.color.setHex(look.color);
+        copper.metalness = look.metalness;
+        copper.roughness = look.roughness;
+        edgeMaterial.color.setHex(look.edge);
+        const bar = new THREE.Mesh(buildBarGeometry(points, s), copper);
+        group.add(bar);
+        group.add(new THREE.LineSegments(new THREE.EdgesGeometry(bar.geometry, 25), edgeMaterial));
+
+        const committed = data.localIncludesLive ? points.slice(0, -1) : points;
+        if (committed.length >= 2) group.add(line(committed, routeMaterial));
+        if (data.localIncludesLive) group.add(line(points.slice(-2), liveMaterial));
+
+        const start = new THREE.Mesh(new THREE.SphereGeometry(Math.max(s.thicknessMm, 3) * 0.6, 16, 12), new THREE.MeshBasicMaterial({ color: 0x37d27d }));
+        start.position.set(points[0].x, points[0].y, 0);
+        group.add(start);
+
+        bounds = new THREE.Box3().setFromObject(group);
+        const size = bounds.getSize(new THREE.Vector3());
+        if (showPlane) {
+          const span = Math.max(size.x, size.y) * 1.3 + 20;
+          const centre = bounds.getCenter(new THREE.Vector3());
+          const plane = new THREE.Mesh(new THREE.PlaneGeometry(span, span),
+            new THREE.MeshBasicMaterial({ color: 0x46b3ff, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false }));
+          plane.position.set(centre.x, centre.y, -(data.planeOffsetMm ?? 0));
+          group.add(plane);
+          const frontArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(points[0].x, points[0].y, 0),
+            Math.max(s.widthMm, 20) * 1.2, 0x46b3ff, Math.max(s.widthMm, 20) * 0.25, Math.max(s.widthMm, 20) * 0.12);
+          group.add(frontArrow);
+        }
+
+        const total = (data.segments ?? []).reduce((sum, seg) => sum + seg.lengthMm, 0);
+        info.textContent = `${len(s.widthMm)} × ${len(s.thicknessMm)} bar, inner radius ${len(s.bendRadiusMm)}, route ${len(total)}. ` +
+          `Plane offset: ${len(data.planeOffsetMm ?? 0)}. Thickness: ${thicknessSide.selectedOptions[0]?.text ?? ''}, width: ${widthPlacement.selectedOptions[0]?.text ?? ''}. Blue arrow = plane front.`;
+
+        if (!hasFitted) { hasFitted = true; setView('iso'); } else { render(); }
+      }
+
+      resize();
+      return { update };
+    })();
+  </script>
+</body>
+</html>
