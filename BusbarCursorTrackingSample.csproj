@@ -21,4 +21,10 @@
     </Reference>
   </ItemGroup>
   <ItemGroup><Content Include="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+  <!-- WinForms only: drop WebView2's WPF control assembly, which needs WPF's WindowsBase 5.0 (MSB3277). -->
+  <Target Name="RemoveWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
 </Project>
