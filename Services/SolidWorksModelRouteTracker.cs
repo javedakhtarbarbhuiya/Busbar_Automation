@@ -192,6 +192,8 @@ public sealed class SolidWorksModelRouteTracker
     private Vec3? _firstPointMarker; // where the first point would snap while hovering (model space)
     private SlotFace? _slotFace;           // the busbar face slots are placed on (selected in SOLIDWORKS)
     private readonly List<FaceSlot> _slots = []; // slots placed on that face, not cut yet
+    private readonly Dictionary<int, long> _slotChecksDue = []; // moved slots: when to check they fit (ms, _slotClock)
+    private readonly System.Diagnostics.Stopwatch _slotClock = System.Diagnostics.Stopwatch.StartNew();
     private int _nextSlotId = 1;
     private bool _placingSlots;            // clicks on the face add slots instead of route points
     private bool _useSlotFaceRequested;    // Num / or "Use selected face": read the selection on the next update
@@ -624,12 +626,45 @@ public sealed class SolidWorksModelRouteTracker
             return;
         }
 
-        _slots[index] = Checked(moved);
+        // Whether it still fits asks SOLIDWORKS about many points: done once the distances stop changing.
+        _slots[index] = moved;
+        _slotChecksDue[id] = _slotClock.ElapsedMilliseconds + 250;
         SortSlots();
         var slot = _slots.First(s => s.Id == id);
         _notice = $"{SlotName(_slots.IndexOf(slot))} moved: {DescribePosition(slot)}."
-                  + (acrossMm is not null && slot.CentreOnHeight ? " It is centred on the bar height, so only the distance along the bar applies." : "")
-                  + WarningSuffix(slot);
+                  + (acrossMm is not null && slot.CentreOnHeight ? " It is centred on the bar height, so only the distance along the bar applies." : "");
+    }
+
+    /// <summary>Checks the slots moved by typed distances once they have stayed put a moment.</summary>
+    private void CheckMovedSlots()
+    {
+        if (_slotChecksDue.Count == 0)
+        {
+            return;
+        }
+
+        var now = _slotClock.ElapsedMilliseconds;
+        foreach (var (id, due) in _slotChecksDue.ToArray())
+        {
+            if (due > now)
+            {
+                continue;
+            }
+
+            _slotChecksDue.Remove(id);
+            var index = _slots.FindIndex(slot => slot.Id == id);
+            if (index < 0 || _slotFace is null)
+            {
+                continue;
+            }
+
+            var checkedSlot = Checked(_slots[index]);
+            _slots[index] = checkedSlot;
+            if (checkedSlot.Warning is not null && _notice?.Contains(" moved: ") == true)
+            {
+                _notice += WarningSuffix(checkedSlot);
+            }
+        }
     }
 
     /// <summary>
@@ -692,7 +727,7 @@ public sealed class SolidWorksModelRouteTracker
 
             _placingSlots = false;
             _slotHover = null;
-            var result = face.Cut(application, active, _slots, Busbar.ThicknessMm, SlotDefaults.UsePattern);
+            var result = face.Cut(application, active, _slots, Busbar.ThicknessMm, usePattern: true); // always one slot + a Linear Pattern
             _notice = result.Message;
             if (result.CutIds.Count > 0)
             {
@@ -1493,6 +1528,7 @@ public sealed class SolidWorksModelRouteTracker
 
     public ModelRouteFrame Update(CursorFrame cursor)
     {
+        CheckMovedSlots();
         if (!cursor.SolidWorksWindowDetected)
         {
             return EmptyFrame("Start SOLIDWORKS and open a model to start drawing.");

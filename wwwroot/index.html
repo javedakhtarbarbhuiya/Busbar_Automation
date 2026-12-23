@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html>
 <head>
   <meta charset="utf-8">
@@ -344,7 +344,7 @@
             <label title="How many across the bar height, the first row included (SOLIDWORKS: instances, direction 2)">Rows across the height<input type="number" id="slotCountAcross" min="1" max="20" step="1"></label>
             <label title="Centre-to-centre distance between the rows"><span>Spacing across (<span class="unit">in</span>)</span><input type="number" id="slotSpacingAcrossMm" min="0" step="any" data-flip="slotFlipAcross"></label>
             <label class="check full" id="slotFlipAcrossField" title="The rows go the other way from the first one, which stays where it is (SOLIDWORKS: Reverse Direction of direction 2)"><input type="checkbox" id="slotFlipAcross"> <span id="slotFlipAcrossText">Flip direction</span></label>
-            <label class="check full" title="On: each slot is cut once (from a fully defined sketch: size, and position from the references chosen above, as the Slot positions view shows) and repeated with a SOLIDWORKS Linear Pattern: change the count and spacing in the pattern later. Off: every cut-out goes into one fully defined sketch and one cut."><input type="checkbox" id="slotUsePattern"> Cut as one slot + SOLIDWORKS linear pattern (editable)</label>
+            <label class="check full" hidden title="On: each slot is cut once (from a fully defined sketch: size, and position from the references chosen above, as the Slot positions view shows) and repeated with a SOLIDWORKS Linear Pattern: change the count and spacing in the pattern later. Off: every cut-out goes into one fully defined sketch and one cut."><input type="checkbox" id="slotUsePattern"> Cut as one slot + SOLIDWORKS linear pattern (editable)</label>
           </div>
           <button id="applySlotsToAll" class="small" title="Give every placed slot the shape, size, direction, references and pattern above">Apply to all slots</button>
           <div id="slotList" class="ref-list"></div>
@@ -839,12 +839,43 @@
     [slotCountAlong, slotCountAcross].forEach(input => input.addEventListener('input', updatePatternFlips));
     // Typed distances (in the units shown) → mm; null when empty or not a number.
     const typedMm = input => input.value.trim() === '' || !Number.isFinite(Number(input.value)) ? null : toMm(Number(input.value));
-    // A distance typed for the selected slot moves it (Enter or leaving the box).
-    [slotAlongDistance, slotAcrossDistance].forEach(input => input.addEventListener('change', () => {
+    // A distance for the selected slot moves it as it changes (each keystroke or wheel step, at most every 50 ms so
+    // SOLIDWORKS keeps up; the last value always goes), and again on Enter / leaving the box.
+    const moveSelected = input => {
       const edited = (latestData?.slots ?? []).find(slot => slot.selected);
       const mm = typedMm(input);
       if (edited && mm != null) send({ command: 'slotPosition', id: edited.id, [input === slotAlongDistance ? 'alongMm' : 'acrossMm']: mm });
-    }));
+    };
+    const throttled = (action, ms) => {
+      let last = 0, timer = null;
+      return input => {
+        clearTimeout(timer);
+        const wait = last + ms - Date.now();
+        if (wait <= 0) { last = Date.now(); action(input); }
+        else timer = setTimeout(() => { last = Date.now(); action(input); }, wait);
+      };
+    };
+    [slotAlongDistance, slotAcrossDistance].forEach(input => {
+      const live = throttled(moveSelected, 50);
+      input.addEventListener('input', () => live(input));
+      input.addEventListener('change', () => moveSelected(input));
+    });
+    // Mouse wheel over a length box (once it has been clicked into): ±0.01 in (±0.1 mm); Shift: ±0.1 in (±1 mm).
+    // Distances move the slot live; the other boxes apply as if typed and Enter pressed.
+    [slotAlongDistance, slotAcrossDistance, ...lengthInputs, refLineOffset, document.getElementById('planeOffset')].forEach(input => {
+      input.addEventListener('wheel', event => {
+        if (document.activeElement !== input || input.disabled) return;
+        event.preventDefault();
+        const step = (units === 'in' ? 0.01 : 0.1) * (event.shiftKey ? 10 : 1);
+        const digits = units === 'in' ? 4 : 2;
+        const current = Number(input.value);
+        let next = Math.round(((Number.isFinite(current) ? current : 0) + (event.deltaY < 0 ? step : -step)) * 10 ** digits) / 10 ** digits;
+        if (input.min !== '' && next < Number(input.min)) next = Number(input.min);
+        input.value = trim(next, digits);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        if (input !== slotAlongDistance && input !== slotAcrossDistance) input.dispatchEvent(new Event('change', { bubbles: true }));
+      }, { passive: false });
+    });
     slotAddAt.addEventListener('click', () => {
       const alongMm = typedMm(slotAlongDistance);
       if (alongMm == null) {

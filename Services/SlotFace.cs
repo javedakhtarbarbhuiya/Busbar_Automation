@@ -395,7 +395,8 @@ internal sealed class SlotFace
 
     /// <summary>
     /// Per slot: the seed cut-out (a fully defined sketch, cut through the bar), then a Linear Pattern of that cut
-    /// for the copies. A slot whose pattern cannot be made gets its copies from a plain sketch instead.
+    /// for the copies (never a plain sketch of copies: if no pattern can be made, only the seed is cut and the message
+    /// says so).
     /// </summary>
     private SlotCutResult CutPatterned(ModelDoc2 part, IReadOnlyList<FaceSlot> slots, double thicknessMm)
     {
@@ -445,23 +446,9 @@ internal sealed class SlotFace
                 continue;
             }
 
-            // No pattern: the copies still get cut, from a plain sketch.
-            var reason = patternNote ?? "the linear pattern failed";
-            var copies = instances.Skip(1).Select(centre => (slot, centre.U, centre.V)).ToArray();
-            if (SketchAndCut(part, copies, $"{name} copies", thicknessMm, out var copiesError, out var copiesDefinition) is not null)
-            {
-                cutOuts += copies.Length;
-                notes.Add($"{label}: {reason}, so its copies were cut as \"{name} copies\" (not a pattern).");
-                if (copiesDefinition is not null)
-                {
-                    allDefined = false;
-                    notes.Add($"{label}: \"{name} copies sketch\" is {copiesDefinition}, check it in SOLIDWORKS.");
-                }
-            }
-            else
-            {
-                notes.Add($"{label}: {reason}, and its copies could not be cut ({copiesError}).");
-            }
+            // No pattern: the copies are never cut as a plain sketch (always a pattern); say so, so it can be added by hand.
+            notes.Add($"{label}: {patternNote ?? "the linear pattern failed"}, so only its first cut-out was cut. "
+                      + $"Add a Linear Pattern of \"{name}\" in SOLIDWORKS ({instances.Length - 1} more).");
         }
 
         var patternEdit = patterns > 0 ? ", and the count or spacing in its pattern." : ".";
@@ -654,60 +641,96 @@ internal sealed class SlotFace
                 directions.Count > 1 ? second.Count : 1, Math.Abs(second.SpacingMm) / 1000d,
                 flip1, flip2, "NULL", "NULL",
                 false, false,                    // solve every instance; no varying sketch
-                false, false, false, false,      // spacing and instances (not up to a reference)
+                false, false, false, false,      // no offsets; not controlled by number (spacing and instances)
                 false, false, false, false, 0, 0,
                 false, false) as Feature;
             part.ClearSelection2(true);
-            return pattern;
+            return pattern ?? CreateFromDefinition(flip1, flip2);
         }
 
-        // SOLIDWORKS may refuse copies that run off the bar the wrong way: then try the other directions.
-        var tries = directions.Count == 1
-            ? new[] { (false, false), (true, false) }
-            : new[] { (false, false), (true, false), (false, true), (true, true) };
-        Feature? created = null;
-        var used = (First: false, Second: false);
-        foreach (var (flip1, flip2) in tries)
+        // The same pattern made the other way SOLIDWORKS offers: a feature definition with its directions set.
+        Feature? CreateFromDefinition(bool flip1, bool flip2)
         {
-            if (Create(flip1, flip2) is Feature attempt)
+            try
             {
-                created = attempt;
-                used = (flip1, flip2);
-                break;
-            }
-        }
+                part.ClearSelection2(true);
+                if (part.FeatureManager.CreateDefinition((int)swFeatureNameID_e.swFmLPattern) is not LinearPatternFeatureData data
+                    || FindDirectionEdge(part, directions[0].Direction) is not Edge edge1)
+                {
+                    return null;
+                }
 
-        if (created is not Feature result)
-        {
-            note = "SOLIDWORKS could not create the linear pattern";
-            return null;
+                data.D1Axis = edge1;
+                data.D1EndCondition = (int)swPatternEndCondition_e.swPatternEndCondition_SpacingAndInstances;
+                data.D1TotalInstances = directions[0].Count;
+                data.D1Spacing = Math.Abs(directions[0].SpacingMm) / 1000d;
+                data.D1ReverseDirection = flip1;
+                if (directions.Count > 1)
+                {
+                    if (FindDirectionEdge(part, directions[1].Direction) is not Edge edge2)
+                    {
+                        return null;
+                    }
+
+                    data.D2Axis = edge2;
+                    data.D2EndCondition = (int)swPatternEndCondition_e.swPatternEndCondition_SpacingAndInstances;
+                    data.D2TotalInstances = directions[1].Count;
+                    data.D2Spacing = Math.Abs(directions[1].SpacingMm) / 1000d;
+                    data.D2ReverseDirection = flip2;
+                }
+
+                data.PatternFeatureArray = new object[] { seedCut };
+                data.GeometryPattern = false;
+                return part.FeatureManager.CreateFeature(data) as Feature;
+            }
+            catch (Exception exception) when (exception is COMException or InvalidCastException or ArgumentException)
+            {
+                return null;
+            }
+            finally
+            {
+                part.ClearSelection2(true);
+            }
         }
 
         bool Wrong(int i) => i < directions.Count && PointsWrongWay(part, seed, directions[i].StepU, directions[i].StepV);
-        var wrong1 = Wrong(0);
-        var wrong2 = Wrong(1);
-        if (!wrong1 && !wrong2)
-        {
-            return result;
-        }
 
-        if (!ReverseDirections(part, result, wrong1, wrong2) && DeleteFeature(part, result))
+        // Every way round until one makes the copies on the side the spacing puts them; SOLIDWORKS may also refuse
+        // copies that run off the bar the wrong way. A pattern that may be the wrong way round is still kept.
+        var tries = directions.Count == 1
+            ? new[] { (false, false), (true, false) }
+            : new[] { (false, false), (true, false), (false, true), (true, true) };
+        (bool, bool)? madeWith = null; // the first way round SOLIDWORKS made, if none comes out clearly right
+        foreach (var (flip1, flip2) in tries)
         {
-            if (Create(used.First ^ wrong1, used.Second ^ wrong2) is not Feature rebuilt)
+            if (Create(flip1, flip2) is not Feature attempt)
             {
-                note = "SOLIDWORKS could not create the linear pattern";
-                return null;
+                continue;
             }
 
-            result = rebuilt;
+            var wrong1 = Wrong(0);
+            var wrong2 = Wrong(1);
+            if ((!wrong1 && !wrong2) || (ReverseDirections(part, attempt, wrong1, wrong2) && !Wrong(0) && !Wrong(1)))
+            {
+                return attempt;
+            }
+
+            madeWith ??= (flip1, flip2);
+            if (!DeleteFeature(part, attempt)) // the next try starts clean; if it will not go, keep this one
+            {
+                note = "its pattern may run the wrong way: check the pattern direction in SOLIDWORKS";
+                return attempt;
+            }
         }
 
-        if (Wrong(0) || Wrong(1))
+        if (madeWith is (bool first1, bool first2) && Create(first1, first2) is Feature fallback)
         {
             note = "its pattern may run the wrong way: check the pattern direction in SOLIDWORKS";
+            return fallback;
         }
 
-        return result;
+        note = "SOLIDWORKS could not create the linear pattern";
+        return null;
     }
 
     /// <summary>

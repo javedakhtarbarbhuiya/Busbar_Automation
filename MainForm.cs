@@ -373,7 +373,7 @@ public sealed class MainForm : Form
             "selectSlot" when root.TryGetProperty("id", out var selectSlot) && selectSlot.TryGetInt32(out var selectSlotId)
                 => () => tracker.SelectSlot(selectSlotId),
             "slotPosition" when root.TryGetProperty("id", out var moveSlot) && moveSlot.TryGetInt32(out var moveSlotId)
-                => () => tracker.MoveSlot(moveSlotId, TypedMillimetres(root, "alongMm"), TypedMillimetres(root, "acrossMm")),
+                => CoalescedSlotMove(moveSlotId, TypedMillimetres(root, "alongMm"), TypedMillimetres(root, "acrossMm")),
             "addSlotAt" when TypedMillimetres(root, "alongMm") is double addAlongMm
                 => () => tracker.AddSlotAt(addAlongMm, TypedMillimetres(root, "acrossMm")),
             "createSketch" => tracker.CreateSketch,
@@ -386,6 +386,44 @@ public sealed class MainForm : Form
         {
             RunOnWorker(action);
         }
+    }
+
+    // Slot distances typed or scrolled arrive faster than SOLIDWORKS redraws: only the latest per slot is applied
+    // (one queued run takes whatever has arrived by the time the worker gets to it).
+    private readonly object _slotMovesLock = new();
+    private readonly Dictionary<int, (double? AlongMm, double? AcrossMm)> _slotMoves = [];
+    private bool _slotMovesQueued;
+
+    private Action? CoalescedSlotMove(int id, double? alongMm, double? acrossMm)
+    {
+        lock (_slotMovesLock)
+        {
+            _slotMoves[id] = _slotMoves.TryGetValue(id, out var waiting)
+                ? (alongMm ?? waiting.AlongMm, acrossMm ?? waiting.AcrossMm)
+                : (alongMm, acrossMm);
+            if (_slotMovesQueued)
+            {
+                return null;
+            }
+
+            _slotMovesQueued = true;
+        }
+
+        return () =>
+        {
+            KeyValuePair<int, (double? AlongMm, double? AcrossMm)>[] moves;
+            lock (_slotMovesLock)
+            {
+                moves = [.. _slotMoves];
+                _slotMoves.Clear();
+                _slotMovesQueued = false;
+            }
+
+            foreach (var (slotId, (along, across)) in moves)
+            {
+                _routeTracker.MoveSlot(slotId, along, across);
+            }
+        };
     }
 
     // ---------------------------------------------------------------- settings (worker thread)
