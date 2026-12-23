@@ -46,7 +46,14 @@ public sealed record ModelRouteFrame(
     OverallDimension[]? Dimensions = null,
     ProfileOverlay[]? OtherProfiles = null,
     bool ShowSegmentNames = true,
-    bool ShowOverallDimensions = true);
+    bool ShowOverallDimensions = true,
+    SlotOverlay[]? Slots = null,
+    SlotFaceOverlay? SlotFace = null,
+    PointF? SlotHover = null,
+    bool PlacingSlots = false,
+    PointF[][]? SlotHoverOutlines = null,
+    bool SlotHoverCentred = false,
+    string? SlotHoverLabel = null);
 
 /// <summary>A stored (inactive) route profile, projected for drawing (view-normalised).</summary>
 public sealed record ProfileOverlay(int Id, string Name, PointF[] Points);
@@ -183,6 +190,14 @@ public sealed class SolidWorksModelRouteTracker
     private (int Index, double X, double Y)? _pendingPointEdit;
     private Vec2? _dragMarker; // route point being dragged in the SOLIDWORKS view (for the snap marker)
     private Vec3? _firstPointMarker; // where the first point would snap while hovering (model space)
+    private SlotFace? _slotFace;           // the busbar face slots are placed on (selected in SOLIDWORKS)
+    private readonly List<FaceSlot> _slots = []; // slots placed on that face, not cut yet
+    private int _nextSlotId = 1;
+    private bool _placingSlots;            // clicks on the face add slots instead of route points
+    private bool _useSlotFaceRequested;    // Num / or "Use selected face": read the selection on the next update
+    private (double U, double V)? _slotHover; // where a click would place the slot (face mm)
+    private int? _selectedSlotId;          // the slot the dashboard's Slots card edits
+    private int _slotSettingsVersion;      // bumped when the app changes SlotDefaults itself (the card reloads them)
 
     public RouteSettings Settings { get; } = new();
 
@@ -197,6 +212,7 @@ public sealed class SolidWorksModelRouteTracker
         _pendingPointEdit = null;
         if (enabled)
         {
+            _placingSlots = false;
             Pause();
         }
         _notice = enabled
@@ -397,11 +413,680 @@ public sealed class SolidWorksModelRouteTracker
         CancelPlanePicking();
         ReleasePlane();
         ResetProfiles();
+        ReleaseSlotFace();
         _placingPoints = false; // back to the default: clicks only select until placing is turned on
         _dragMarker = null;
         _firstPointMarker = null;
         _notice = "Reset: all profiles, references and the drawing plane were cleared. Turn on Placing points (Num *) and click the model to start Profile 1.";
     }
+
+    // ---------------------------------------------------------------- slots
+
+    /// <summary>
+    /// The dashboard's Slots card: shape, size, direction and pattern of the selected slot (the card edits it)
+    /// and of slots placed next, and whether the cut uses SOLIDWORKS patterns.
+    /// </summary>
+    public SlotSettings SlotDefaults { get; } = new();
+
+    public bool PlacingSlots => _placingSlots;
+
+    /// <summary>The slot the card edits; null when the card only holds the settings for new slots.</summary>
+    public int? SelectedSlotId => _selectedSlotId;
+
+    /// <summary>Changes whenever the app itself changed <see cref="SlotDefaults"/> (a slot was selected or turned): the card reloads them.</summary>
+    public int SlotSettingsVersion => _slotSettingsVersion;
+
+    /// <summary>
+    /// Num /: when placing, stops. Otherwise uses the flat face selected in SOLIDWORKS (or, with nothing
+    /// selected, the face already chosen) and starts placing slots on it.
+    /// </summary>
+    public void ToggleSlotMode()
+    {
+        if (_placingSlots)
+        {
+            SetSlotMode(false);
+            return;
+        }
+
+        _useSlotFaceRequested = true; // reading the selection needs the model: done on the next update
+    }
+
+    /// <summary>"Use selected face": the face selected in SOLIDWORKS becomes the slot face.</summary>
+    public void UseSelectedSlotFace() => _useSlotFaceRequested = true;
+
+    /// <summary>
+    /// Slot placing: clicks on the slot face add slots instead of route points. Drawing pauses and plane /
+    /// reference selection and edit mode end.
+    /// </summary>
+    public void SetSlotMode(bool enabled)
+    {
+        _slotHover = null;
+        if (!enabled)
+        {
+            if (_placingSlots)
+            {
+                _placingSlots = false;
+                _notice = _slots.Count > 0
+                    ? $"Slot placing OFF. {_slots.Count} slot(s) ready: press Cut slots."
+                    : "Slot placing OFF.";
+            }
+
+            return;
+        }
+
+        if (_slotFace is null)
+        {
+            _notice = "Select a flat face of the busbar in SOLIDWORKS, then press Use selected face (Num /).";
+            return;
+        }
+
+        if (_editMode)
+        {
+            SetEditMode(false);
+        }
+
+        CancelPlanePicking();
+        if (_pickingReferences)
+        {
+            CancelReferencePicking();
+        }
+
+        Pause();
+        _placingSlots = true;
+        _notice = null;
+    }
+
+    /// <summary>Forgets the slot face and the slots not cut yet.</summary>
+    public void ReleaseSlotFace()
+    {
+        var hadFace = _slotFace is not null;
+        _slotFace = null;
+        _slots.Clear();
+        _selectedSlotId = null;
+        _placingSlots = false;
+        _slotHover = null;
+        if (hadFace)
+        {
+            _notice = "Slot face released.";
+        }
+    }
+
+    public void RemoveSlot(int id)
+    {
+        if (_slots.RemoveAll(slot => slot.Id == id) > 0)
+        {
+            if (_selectedSlotId == id)
+            {
+                _selectedSlotId = null;
+            }
+
+            _notice = $"Slot removed ({_slots.Count} left).";
+        }
+    }
+
+    public void ClearSlots()
+    {
+        _slots.Clear();
+        _selectedSlotId = null;
+        _notice = "All slots not cut yet were removed.";
+    }
+
+    /// <summary>
+    /// A slot clicked in the dashboard list: the Slots card shows its values and edits it. Clicking it again
+    /// stops editing it (the card keeps the values for the next slots).
+    /// </summary>
+    public void SelectSlot(int id)
+    {
+        var index = _slots.FindIndex(slot => slot.Id == id);
+        if (index < 0 || _selectedSlotId == id)
+        {
+            _selectedSlotId = null;
+            _notice = "The Slots card now holds the settings for new slots.";
+            return;
+        }
+
+        var slot = _slots[index];
+        var d = SlotDefaults;
+        d.Shape = slot.Shape;
+        d.AlongBar = slot.AlongBar;
+        d.LengthMm = slot.LengthMm;
+        d.WidthMm = slot.WidthMm;
+        d.CountAlong = slot.CountAlong;
+        d.SpacingAlongMm = slot.SpacingAlongMm;
+        d.CountAcross = slot.CountAcross;
+        d.SpacingAcrossMm = slot.SpacingAcrossMm;
+        d.CentreOnHeight = slot.CentreOnHeight;
+        d.MeasureAlong = slot.MeasureAlong;
+        d.MeasureAcross = slot.MeasureAcross;
+        _selectedSlotId = id;
+        _slotSettingsVersion++;
+        _notice = $"Editing {SlotName(index)}: changes in the Slots card apply to it (click it again to stop).";
+    }
+
+    /// <summary>After the card changed: the selected slot takes its shape, size, direction and pattern.</summary>
+    public void ApplySlotDefaultsToSelected()
+    {
+        var index = _slots.FindIndex(slot => slot.Id == _selectedSlotId);
+        if (index < 0)
+        {
+            return;
+        }
+
+        var old = _slots[index];
+        var updated = WithSettings(old, SlotDefaults);
+        if (SameLayout(updated, old))
+        {
+            return; // another setting changed (or only unit-conversion noise)
+        }
+
+        _slots[index] = Checked(updated);
+        SortSlots();
+        var slot = _slots.First(s => s.Id == old.Id);
+        _notice = $"{SlotName(_slots.IndexOf(slot))}: {Describe(slot)}, {DescribePosition(slot)}.{WarningSuffix(slot)}";
+    }
+
+    /// <summary>Along the bar ⇄ across the bar height, for one slot.</summary>
+    public void FlipSlotDirection(int id)
+    {
+        var index = _slots.FindIndex(slot => slot.Id == id);
+        if (index < 0)
+        {
+            return;
+        }
+
+        var slot = Checked(_slots[index] with { AlongBar = !_slots[index].AlongBar });
+        _slots[index] = slot;
+        if (_selectedSlotId == id)
+        {
+            SlotDefaults.AlongBar = slot.AlongBar;
+            _slotSettingsVersion++;
+        }
+
+        _notice = $"{SlotName(index)} now runs {(slot.AlongBar ? "along" : "across")} the bar.{WarningSuffix(slot)}";
+    }
+
+    /// <summary>
+    /// Distances typed in the Slots card: moves the slot so its sketch gets them (mm, from the references it is
+    /// measured from; <see cref="Positioned"/>). Null keeps that one.
+    /// </summary>
+    public void MoveSlot(int id, double? alongMm, double? acrossMm)
+    {
+        var index = _slots.FindIndex(slot => slot.Id == id);
+        if (index < 0 || _slotFace is null || (alongMm is null && acrossMm is null))
+        {
+            return;
+        }
+
+        var old = _slots[index];
+        var moved = Positioned(old, alongMm, acrossMm);
+        if (SameLayout(moved, old))
+        {
+            return;
+        }
+
+        _slots[index] = Checked(moved);
+        SortSlots();
+        var slot = _slots.First(s => s.Id == id);
+        _notice = $"{SlotName(_slots.IndexOf(slot))} moved: {DescribePosition(slot)}."
+                  + (acrossMm is not null && slot.CentreOnHeight ? " It is centred on the bar height, so only the distance along the bar applies." : "")
+                  + WarningSuffix(slot);
+    }
+
+    /// <summary>
+    /// "Add slot at these distances": a slot with the card's settings whose first cut-out is these distances (mm)
+    /// from the references the card measures from; across null puts it on the centre line. It is selected, as a
+    /// clicked one is.
+    /// </summary>
+    public void AddSlotAt(double alongMm, double? acrossMm)
+    {
+        if (_slotFace is not { } face)
+        {
+            _notice = "Select a flat face of the busbar in SOLIDWORKS, then press Use selected face (Num /).";
+            return;
+        }
+
+        AddSlot(Positioned(NewSlot(_nextSlotId++, 0, face.References.CentreLineV ?? 0), alongMm, acrossMm));
+    }
+
+    /// <summary>Gives every slot the card's shape, size, direction and pattern (positions stay).</summary>
+    public void ApplySlotDefaultsToAll()
+    {
+        for (var i = 0; i < _slots.Count; i++)
+        {
+            _slots[i] = Checked(WithSettings(_slots[i], SlotDefaults));
+        }
+
+        SortSlots();
+        var problems = _slots.Count(slot => slot.Warning is not null);
+        _notice = $"Applied the slot settings to {_slots.Count} slot(s)."
+                  + (problems > 0 ? $" {problems} do not fit cleanly: see the slot list." : "");
+    }
+
+    /// <summary>
+    /// "Cut slots": cuts every placed slot through the bar (in the busbar part when in an assembly): each as a
+    /// fully defined sketch plus a SOLIDWORKS linear pattern, or all in one sketch and cut. The face is released
+    /// once every slot is cut.
+    /// </summary>
+    public void CutSlots()
+    {
+        if (_slotFace is not { } face || _slots.Count == 0)
+        {
+            _notice = "Select a busbar face and place slots on it first.";
+            return;
+        }
+
+        try
+        {
+            var application = GetRunningApplication();
+            if (application.ActiveDoc is not ModelDoc2 active || $"{active.GetPathName()}|{active.GetTitle()}" != face.DocumentKey)
+            {
+                _notice = "The slots belong to a different document. Activate it first.";
+                return;
+            }
+
+            if (active.SketchManager.ActiveSketch is not null)
+            {
+                _notice = "Exit the active sketch in SOLIDWORKS, then try again.";
+                return;
+            }
+
+            _placingSlots = false;
+            _slotHover = null;
+            var result = face.Cut(application, active, _slots, Busbar.ThicknessMm, SlotDefaults.UsePattern);
+            _notice = result.Message;
+            if (result.CutIds.Count > 0)
+            {
+                _slots.RemoveAll(slot => result.CutIds.Contains(slot.Id));
+                _selectedSlotId = null;
+                if (_slots.Count == 0)
+                {
+                    _slotFace = null; // the face has changed; select it again for more slots
+                }
+            }
+        }
+        catch (COMException ex)
+        {
+            _notice = $"SOLIDWORKS reported an error: {ex.Message}";
+        }
+        catch (InvalidCastException ex)
+        {
+            _notice = $"Unexpected SOLIDWORKS object: {ex.Message}";
+        }
+    }
+
+    /// <summary>
+    /// The slots for the dashboard (with a warning when one does not fit), each with where its sketch will measure
+    /// it from and its outlines.
+    /// </summary>
+    public SlotInfo[] DescribeSlots() => _slots.Select((slot, index) => Info(slot, SlotName(index), slot.Id == _selectedSlotId)).ToArray();
+
+    /// <summary>While placing: the slot a click would add, for the dashboard's slot view (null otherwise).</summary>
+    public SlotInfo? DescribeSlotHover() =>
+        _placingSlots && _slotFace is not null && _slotHover is { } hover ? Info(NewSlot(0, hover.U, hover.V), "+", false) : null;
+
+    /// <summary>What a slot with the Slots card's settings is measured from (null without a slot face).</summary>
+    public SlotMeasure? SlotCardMeasure => _slotFace is null ? null : Measure(NewSlot(0, 0, 0));
+
+    /// <summary>The face slots are placed on, for the dashboard (null when none).</summary>
+    public string? SlotFaceName => _slotFace?.Name;
+
+    /// <summary>The slot face with its references and outline, for the dashboard's slot view (null when none).</summary>
+    public SlotFaceInfo? SlotFaceInfo => _slotFace?.Info;
+
+    private SlotInfo Info(FaceSlot slot, string name, bool selected) => new(slot.Id, name, slot.U, slot.V,
+        slot.Shape.ToString(), slot.AlongBar, slot.LengthMm, slot.WidthMm, slot.CountAlong, slot.SpacingAlongMm,
+        slot.CountAcross, slot.SpacingAcrossMm, selected, slot.Warning, slot.CentreOnHeight, slot.MeasureAlong.ToString(),
+        slot.MeasureAcross.ToString(), Measure(slot),
+        SlotGeometry.FaceOutlines(slot, 12)
+            .Select(outline => outline.SelectMany(p => new[] { Math.Round(p.U, 3), Math.Round(p.V, 3) }).ToArray())
+            .ToArray());
+
+    /// <summary>
+    /// Where the slot's sketch will measure its first cut-out from, and the two distances: from the same
+    /// <see cref="FaceReferences"/> that <see cref="SlotSketch"/> dimensions it from.
+    /// </summary>
+    private SlotMeasure Measure(FaceSlot slot)
+    {
+        var seed = SlotGeometry.Instances(slot)[0];
+        var (extentAlong, extentAcross) = SlotGeometry.Extent(slot);
+        var references = _slotFace?.References ?? FaceReferences.None;
+        var end = references.AlongDatum(slot.MeasureAlong);
+        var across = references.AcrossDatum(slot.MeasureAcross);
+        var onCentreLine = across is { Datum: SlotAcrossDatum.CentreLine } centreLine
+                           && Math.Abs(seed.V - centreLine.V) < FaceReferences.OnCentreLineMm;
+        return new SlotMeasure(seed.U, seed.V, extentAlong, extentAcross,
+            end is null ? null : end.Side < 0 ? "start" : "end", end?.AtBend ?? false, end?.CornerU,
+            end is null ? null : Math.Abs(seed.U - end.CornerU),
+            across?.Datum.ToString(), across?.V, across is { } datum ? Math.Abs(seed.V - datum.V) : null, onCentreLine);
+    }
+
+    /// <summary>
+    /// The slot moved so that its first cut-out is <paramref name="alongMm"/> from the end of the face it is measured
+    /// from (into the face; from the middle of the face when it has no such end) and <paramref name="acrossMm"/> from
+    /// its long edge (into the face) or centre line (on the side it is on now; a negative distance puts it on the other
+    /// side). Null keeps that coordinate; a slot centred on the bar height stays centred. The inverse of <see cref="Measure"/>.
+    /// </summary>
+    private FaceSlot Positioned(FaceSlot slot, double? alongMm, double? acrossMm)
+    {
+        var references = _slotFace?.References ?? FaceReferences.None;
+        var u = slot.U; // the first cut-out is at U along the bar …
+        if (alongMm is double along)
+        {
+            u = references.AlongDatum(slot.MeasureAlong) is { } end ? end.CornerU - end.Side * along : along;
+        }
+
+        var v = slot.V; // … and, unless centred, at V across it
+        if (acrossMm is double across && !slot.CentreOnHeight)
+        {
+            v = references.AcrossDatum(slot.MeasureAcross) is not { } datum ? across : datum.Datum switch
+            {
+                SlotAcrossDatum.LowerEdge => datum.V + across,
+                SlotAcrossDatum.UpperEdge => datum.V - across,
+                _ => datum.V + (slot.V < datum.V - FaceReferences.OnCentreLineMm ? -across : across),
+            };
+        }
+
+        return slot with { U = u, V = v };
+    }
+
+    /// <summary>"2 in from the bend corner (start of the face), on the centre line", for messages.</summary>
+    private string DescribePosition(FaceSlot slot)
+    {
+        var measure = Measure(slot);
+        var along = measure.AlongMm is double alongMm
+            ? $"{FormatLength(alongMm)} from the {(measure.AlongAtBend ? "bend corner" : "bar end")} ({measure.AlongEnd} of the face)"
+            : $"{FormatLength(slot.U)} along the face from its middle";
+        var across = measure.OnCentreLine ? "on the centre line"
+            : measure.AcrossMm is double acrossMm ? $"{FormatLength(acrossMm)} from the {AcrossName(measure.AcrossFrom)}"
+            : null;
+        return across is null ? along : $"{along}, {across}";
+    }
+
+    private static string AcrossName(string? datum) => datum switch
+    {
+        nameof(SlotAcrossDatum.LowerEdge) => "lower edge",
+        nameof(SlotAcrossDatum.UpperEdge) => "upper edge",
+        _ => "centre line",
+    };
+
+    /// <summary>
+    /// Reads the selected face (Num / or Use selected face) and starts placing slots on it. The dashboard's slot view
+    /// shows the face turned as it looks in SOLIDWORKS now.
+    /// </summary>
+    private void LockSlotFace(ModelDoc2 model, ViewProjection projection)
+    {
+        var selection = (SelectionMgr)model.SelectionManager;
+        if (selection.GetSelectedObjectCount2(-1) == 0 && _slotFace is not null)
+        {
+            _slotFace.NoteScreenDirections(projection.ModelToView);
+            SetSlotMode(true); // nothing selected: carry on with the face already chosen
+            return;
+        }
+
+        // ACROSS up the screen as it is now (upper edge = the one that looks higher), unless this is the face the
+        // slots are already on: that keeps its directions.
+        var face = SlotFace.FromSelection(model, projection.Math, _documentKey ?? "", _plane?.Normal, projection.ModelToView,
+            _slots.Count > 0 ? _slotFace : null, out var error);
+        if (face is null)
+        {
+            _notice = error;
+            return;
+        }
+
+        face.NoteScreenDirections(projection.ModelToView);
+
+        var same = _slotFace is { } old && (old.Origin - face.Origin).Length < 1e-6 && old.Normal.Dot(face.Normal) > 0.9999;
+        var dropped = same ? 0 : _slots.Count;
+        if (!same)
+        {
+            _slots.Clear();
+            _selectedSlotId = null;
+        }
+
+        _slotFace = face;
+        model.ClearSelection2(true);
+        SetSlotMode(true);
+        _notice = $"Placing slots on the {face.Name}"
+                  + (dropped > 0 ? $" ({dropped} slot(s) on the previous face were discarded)" : "") + ".";
+    }
+
+    /// <summary>
+    /// The face position (mm from the middle of the face) under the cursor, along the bar and across its height:
+    /// snapped to reference geometry (bolt-hole centres, edges …) like route points, else onto the face's centre
+    /// line when within a few pixels of it, else rounded to the length step. With Centre on the bar height only
+    /// the position along the bar follows the cursor. Raw is the unsnapped position.
+    /// </summary>
+    private (double U, double V, double RawU, double RawV)? SlotPosition(ViewProjection projection, double px, double py,
+        out ReferenceSnap? snap)
+    {
+        const double centreLinePixels = 10; // a little under the reference snap radius (12 px)
+        snap = null;
+        if (_slotFace is not { } face)
+        {
+            return null;
+        }
+
+        var plane = new RoutePlane(face.Origin, face.Along, face.Height, face.Normal);
+        if (IntersectPlane(projection, px, py, plane) is not Vec2 raw)
+        {
+            return null;
+        }
+
+        var point = SnapToReferences(projection, px, py, raw, out snap, plane);
+        var (u, v) = (point.X * 1000, point.Y * 1000);
+        if (snap is null)
+        {
+            var onCentreLine = projection.ModelToView(face.ToModel(u, 0));
+            if (Math.Sqrt((onCentreLine.X - px) * (onCentreLine.X - px) + (onCentreLine.Y - py) * (onCentreLine.Y - py)) <= centreLinePixels)
+            {
+                v = 0;
+            }
+
+            if (Settings.LengthStepMm > 0)
+            {
+                u = Math.Round(u / Settings.LengthStepMm) * Settings.LengthStepMm;
+                v = Math.Round(v / Settings.LengthStepMm) * Settings.LengthStepMm;
+            }
+        }
+
+        if (SlotDefaults.CentreOnHeight)
+        {
+            v = 0;
+        }
+
+        return (u, v, raw.X * 1000, raw.Y * 1000);
+    }
+
+    private void AddSlot(double u, double v) => AddSlot(NewSlot(_nextSlotId++, u, v));
+
+    private void AddSlot(FaceSlot newSlot)
+    {
+        var slot = Checked(newSlot);
+        _slots.Add(slot);
+        SortSlots();
+        _selectedSlotId = slot.Id; // the card edits the new slot: set its pattern next
+        _notice = $"Added {SlotName(_slots.IndexOf(slot))} ({Describe(slot)}), {DescribePosition(slot)}"
+                  + (slot.CentreOnHeight ? " (centred on the height)" : "")
+                  + ". The Slots card now edits it." + WarningSuffix(slot);
+    }
+
+    /// <summary>A slot at (u, v) with the card's settings.</summary>
+    private FaceSlot NewSlot(int id, double u, double v)
+    {
+        var d = SlotDefaults;
+        return new FaceSlot(id, u, d.CentreOnHeight ? 0 : v, d.Shape, d.AlongBar, d.LengthMm, d.WidthMm,
+            Math.Max(1, d.CountAlong), d.SpacingAlongMm, Math.Max(1, d.CountAcross), d.SpacingAcrossMm, d.CentreOnHeight)
+        {
+            MeasureAlong = d.MeasureAlong,
+            MeasureAcross = d.MeasureAcross,
+        };
+    }
+
+    /// <summary>The slot with the card's shape, size, direction and pattern (its position stays).</summary>
+    private static FaceSlot WithSettings(FaceSlot slot, SlotSettings d)
+    {
+        // Centring puts the rows in the middle of the face height; turning it off keeps the first row where it is.
+        var v = d.CentreOnHeight ? 0 : slot.CentreOnHeight ? SlotGeometry.Instances(slot)[0].V : slot.V;
+        return slot with
+        {
+            V = v,
+            Shape = d.Shape,
+            AlongBar = d.AlongBar,
+            LengthMm = d.LengthMm,
+            WidthMm = d.WidthMm,
+            CountAlong = Math.Max(1, d.CountAlong),
+            SpacingAlongMm = d.SpacingAlongMm,
+            CountAcross = Math.Max(1, d.CountAcross),
+            SpacingAcrossMm = d.SpacingAcrossMm,
+            CentreOnHeight = d.CentreOnHeight,
+            MeasureAlong = d.MeasureAlong,
+            MeasureAcross = d.MeasureAcross,
+        };
+    }
+
+    /// <summary>
+    /// True when both have the same shape, size, direction, pattern, position and references (lengths within
+    /// 1e-6 mm).
+    /// </summary>
+    private static bool SameLayout(FaceSlot a, FaceSlot b)
+    {
+        static bool Near(double x, double y) => Math.Abs(x - y) < 1e-6;
+        return a.Shape == b.Shape && a.AlongBar == b.AlongBar && a.CentreOnHeight == b.CentreOnHeight
+               && a.MeasureAlong == b.MeasureAlong && a.MeasureAcross == b.MeasureAcross
+               && a.CountAlong == b.CountAlong && a.CountAcross == b.CountAcross
+               && Near(a.U, b.U) && Near(a.V, b.V) && Near(a.LengthMm, b.LengthMm) && Near(a.WidthMm, b.WidthMm)
+               && Near(a.SpacingAlongMm, b.SpacingAlongMm) && Near(a.SpacingAcrossMm, b.SpacingAcrossMm);
+    }
+
+    private FaceSlot Checked(FaceSlot slot) => slot with { Warning = _slotFace?.Check(slot) };
+
+    private void SortSlots() => _slots.Sort((a, b) => a.U != b.U ? a.U.CompareTo(b.U) : a.V.CompareTo(b.V));
+
+    /// <summary>Slots are named S1, S2, … along the face.</summary>
+    private static string SlotName(int index) => $"S{index + 1}";
+
+    private static string WarningSuffix(FaceSlot slot) => slot.Warning is string warning ? $" Check it: {warning}." : "";
+
+    /// <summary>"3/4 in × 7/16 in slot along the bar, 4 along @ 1.5 in", for messages.</summary>
+    private string Describe(FaceSlot slot)
+    {
+        var direction = slot.AlongBar ? "along" : "across";
+        var text = slot.Shape switch
+        {
+            _ when SlotGeometry.IsRound(slot) => $"Ø {FormatLength(slot.WidthMm)} hole",
+            SlotShape.Slot => $"{FormatLength(slot.LengthMm)} × {FormatLength(slot.WidthMm)} slot {direction} the bar",
+            SlotShape.Rectangle => $"{FormatLength(slot.LengthMm)} × {FormatLength(slot.WidthMm)} rectangle {direction} the bar",
+            _ => $"{FormatLength(slot.WidthMm)} square",
+        };
+        if (slot.CountAlong > 1)
+        {
+            text += $", {slot.CountAlong} along @ {FormatLength(Math.Abs(slot.SpacingAlongMm))}"
+                    + (slot.SpacingAlongMm < 0 ? " (flipped)" : "");
+        }
+
+        if (slot.CountAcross > 1)
+        {
+            text += $", {slot.CountAcross} across @ {FormatLength(Math.Abs(slot.SpacingAcrossMm))}"
+                    + (slot.SpacingAcrossMm < 0 && !slot.CentreOnHeight ? " (flipped)" : "");
+        }
+
+        return text;
+    }
+
+    /// <summary>
+    /// Slot outlines (every pattern instance), the slot face with what the Slots card's slot is measured from
+    /// (red) and, while placing, the slot a click would add (whether it sits on the face's centre line, and its
+    /// distances from those references).
+    /// </summary>
+    private (SlotOverlay[] Slots, SlotFaceOverlay? Face, PointF? Hover, PointF[][]? HoverOutlines, bool HoverCentred, string? HoverLabel)
+        BuildSlotOverlays(ViewProjection projection)
+    {
+        if (_slotFace is not { } face)
+        {
+            return ([], null, null, null, false, null);
+        }
+
+        PointF[][] Outlines(FaceSlot slot) => SlotGeometry.FaceOutlines(slot, 6)
+            .Select(outline => outline.Select(p => projection.Normalize(face.ToModel(p.U, p.V))).ToArray())
+            .ToArray();
+
+        var slots = _slots.Select((slot, index) =>
+        {
+            var seed = SlotGeometry.Instances(slot)[0];
+            return new SlotOverlay(slot.Id, SlotName(index), projection.Normalize(face.ToModel(seed.U, seed.V)),
+                Outlines(slot), slot.Warning is not null, slot.Id == _selectedSlotId);
+        }).ToArray();
+
+        var edges = face.Edges.Select(edge => new[] { projection.Normalize(edge.A), projection.Normalize(edge.B) }).ToArray();
+        var origin = projection.Normalize(face.Origin);
+        var faceOverlay = new SlotFaceOverlay(edges,
+            [origin, projection.Normalize(face.ToModel(Math.Max(5, face.HalfLengthMm * 0.5), 0))],
+            [origin, projection.Normalize(face.ToModel(0, Math.Max(5, face.HalfHeightMm * 0.6)))],
+            [projection.Normalize(face.ToModel(-face.HalfLengthMm, 0)), projection.Normalize(face.ToModel(face.HalfLengthMm, 0))],
+            DatumLines(face, projection));
+        if (!_placingSlots || _slotHover is not { } hover)
+        {
+            return (slots, faceOverlay, null, null, false, null);
+        }
+
+        var hoverSlot = NewSlot(0, hover.U, hover.V);
+        return (slots, faceOverlay, projection.Normalize(face.ToModel(hover.U, hover.V)), Outlines(hoverSlot),
+            Math.Abs(hover.V) < 1e-9, HoverLabel(hoverSlot));
+    }
+
+    /// <summary>
+    /// What a slot with the Slots card's settings is measured from, as red lines over SOLIDWORKS: the bend corner
+    /// (virtual sharp, where the face's plane meets the next leg) or bar end across the bar, and the centre line or
+    /// long edge along it.
+    /// </summary>
+    private SlotDatumLine[] DatumLines(SlotFace face, ViewProjection projection)
+    {
+        PointF[] Line(double u1, double v1, double u2, double v2) =>
+            [projection.Normalize(face.ToModel(u1, v1)), projection.Normalize(face.ToModel(u2, v2))];
+
+        var references = face.References;
+        var lines = new List<SlotDatumLine>();
+        if (references.AlongDatum(SlotDefaults.MeasureAlong) is { } end)
+        {
+            lines.Add(new SlotDatumLine(Line(end.CornerU, end.LowV - 3, end.CornerU, end.HighV + 3), false,
+                end.AtBend ? "FROM BEND CORNER" : "FROM BAR END"));
+        }
+
+        if (references.AcrossDatum(SlotDefaults.MeasureAcross) is { } across)
+        {
+            var (from, to) = (references.Start?.U ?? -face.HalfLengthMm, references.End?.U ?? face.HalfLengthMm);
+            lines.Add(new SlotDatumLine(Line(from, across.V, to, across.V), across.Datum == SlotAcrossDatum.CentreLine,
+                $"FROM {AcrossName(across.Datum.ToString()).ToUpperInvariant()}"));
+        }
+
+        return lines.ToArray();
+    }
+
+    /// <summary>"+ SLOT · 2 in from bend corner · on centre line": the slot a click would add, and where it would be measured from.</summary>
+    private string HoverLabel(FaceSlot slot)
+    {
+        var measure = Measure(slot);
+        var label = "+ SLOT";
+        if (measure.AlongMm is double alongMm)
+        {
+            label += $" · {FormatLength(alongMm)} from {(measure.AlongAtBend ? "bend corner" : "bar end")}";
+        }
+
+        if (measure.OnCentreLine)
+        {
+            label += " · on centre line";
+        }
+        else if (measure.AcrossMm is double acrossMm)
+        {
+            label += $" · {FormatLength(acrossMm)} from {AcrossName(measure.AcrossFrom)}";
+        }
+
+        return label;
+    }
+
+    private string FormatLength(double millimetres) => Settings.UseInches
+        ? $"{(millimetres / 25.4).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} in"
+        : $"{millimetres.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} mm";
 
     /// <summary>What the last line offset was applied to, so Switch direction can mirror it.</summary>
     private sealed record LineOffsetTarget(int Segment, bool WholeRoute, ReferenceLine Line);
@@ -660,7 +1345,7 @@ public sealed class SolidWorksModelRouteTracker
     public bool CaptureRightClick => Settings.MouseModes && _drawing && PlacingPointsActive && !_editMode;
 
     /// <summary>Clicks place route points only when the switch is on and nothing is being selected.</summary>
-    private bool PlacingPointsActive => _placingPoints && !_pickingPlane && !_pickingReferences && !_editMode;
+    private bool PlacingPointsActive => _placingPoints && !_pickingPlane && !_pickingReferences && !_editMode && !_placingSlots;
 
     /// <summary>
     /// Num * / "Placing points": turn point placing off to click freely in SOLIDWORKS. When placing is
@@ -687,6 +1372,9 @@ public sealed class SolidWorksModelRouteTracker
         {
             SetEditMode(false);
         }
+
+        _placingSlots = false;
+        _slotHover = null;
 
         if (_pickingReferences)
         {
@@ -777,6 +1465,7 @@ public sealed class SolidWorksModelRouteTracker
         }
 
         CancelPlanePicking();
+        _placingSlots = false;
         _pickingReferences = true;
         _resumeAfterReferencePick = _drawing;
         _notice = null;
@@ -836,6 +1525,7 @@ public sealed class SolidWorksModelRouteTracker
                 {
                     ReleasePlane();
                     ResetProfiles();     // stored profiles are in the previous document's coordinates
+                    ReleaseSlotFace();   // the slot face belongs to the previous document
                     _references.Clear(); // references are in the previous document's coordinates
                 }
                 _documentKey = documentKey;
@@ -881,8 +1571,10 @@ public sealed class SolidWorksModelRouteTracker
                         // Esc: leave plane/reference selection, otherwise stop drawing (same as Num 0).
                         if (_pickingPlane) CancelPlanePicking();
                         else if (_pickingReferences) CancelReferencePicking();
+                        else if (_placingSlots) SetSlotMode(false);
                         else Finish();
                         break;
+                    case RouteKey.ToggleSlots: ToggleSlotMode(); break;
                     case RouteKey.PickReferences: ToggleReferencePicking(); break;
                     case RouteKey.ClearReferences: ClearReferences(); break;
                     case RouteKey.TogglePlacing: TogglePlacingPoints(); break;
@@ -969,6 +1661,12 @@ public sealed class SolidWorksModelRouteTracker
                 LockPlaneFromSelection(model, projection, viewWidth / 2, viewHeight / 2);
             }
 
+            if (_useSlotFaceRequested)
+            {
+                _useSlotFaceRequested = false;
+                LockSlotFace(model, projection);
+            }
+
             // While picking, clicks belong to SOLIDWORKS selection only: no route points.
             if (_pickingPlane)
             {
@@ -989,6 +1687,27 @@ public sealed class SolidWorksModelRouteTracker
                     if (Contains(viewBounds, click.X, click.Y))
                     {
                         HandleClick(model, projection, click.X - viewOrigin.X, click.Y - viewOrigin.Y, click.Right);
+                    }
+                }
+            }
+            else if (!wasPicking && _placingSlots && _slotFace is { } slotFace)
+            {
+                // Slot placing: a left click on the face adds a slot there (right clicks stay with SOLIDWORKS).
+                foreach (var click in cursor.LeftClicks)
+                {
+                    if (click.Right || !Contains(viewBounds, click.X, click.Y))
+                    {
+                        continue;
+                    }
+
+                    if (SlotPosition(projection, click.X - viewOrigin.X, click.Y - viewOrigin.Y, out _) is { } position
+                        && slotFace.Contains(position.RawU, position.RawV))
+                    {
+                        AddSlot(position.U, position.V);
+                    }
+                    else
+                    {
+                        _notice = $"Click on the {slotFace.Name} (outlined) to place a slot.";
                     }
                 }
             }
@@ -1014,6 +1733,16 @@ public sealed class SolidWorksModelRouteTracker
                     var firstSnapped = SnapToReferences(projection, vx, vy, firstRaw, out _snap, previewPlane);
                     _firstPointMarker = _snap is null ? null : previewPlane.ToModel(firstSnapped);
                 }
+            }
+
+            // Slot placing: where a click would put the slot (with the reference snap marker).
+            _slotHover = null;
+            if (_placingSlots && cursorInView && _slotFace is { } hoverFace
+                && SlotPosition(projection, cursor.ScreenX - viewOrigin.X, cursor.ScreenY - viewOrigin.Y, out var slotSnap) is { } hover)
+            {
+                _slotHover = (hover.U, hover.V);
+                _snap = slotSnap;
+                _firstPointMarker = slotSnap is null ? null : hoverFace.ToModel(hover.U, hover.V);
             }
 
             // Edit mode: route points dragged directly in the SOLIDWORKS view.
@@ -1072,6 +1801,7 @@ public sealed class SolidWorksModelRouteTracker
         }
 
         _pickingPlane = true;
+        _placingSlots = false;
         _pickSelectionName = null;
         _notice = null;
         Pause();
@@ -1146,6 +1876,8 @@ public sealed class SolidWorksModelRouteTracker
 
         _finished = false;
         _drawing = true;
+        _placingSlots = false; // drawing again: clicks place route points
+        _slotHover = null;
         _livePoint = _points[^1];
         _notice = null;
     }
@@ -1841,6 +2573,12 @@ public sealed class SolidWorksModelRouteTracker
         var state = CurrentState;
         var message = _editMode
             ? "Edit mode: drag the route points (blue rings) in SOLIDWORKS or on this canvas. Clicks place no points until editing is done (Done editing or Num *)."
+            : _placingSlots
+            ? $"Placing slots: click on the {_slotFace?.Name ?? "face"} (outlined) to add a {Describe(NewSlot(0, 0, 0))} " +
+              (SlotDefaults.CentreOnHeight
+                  ? "centred on the bar height (untick Centre on the bar height to place it higher or lower). "
+                  : "where you click (it snaps onto the dotted centre line near it). ") +
+              "Num / or Esc = done, then Cut slots."
             : _pickingReferences
             ? $"Reference mode ({_references.GroupCount} group(s)): select vertices, edges, axes, points or sketch entities (Ctrl for several; no points are placed), press ADD (Num Enter) for each group. Num + = done, Esc = cancel."
             : _pickingPlane
@@ -1919,10 +2657,11 @@ public sealed class SolidWorksModelRouteTracker
             }
         }
 
+        var slotOverlays = BuildSlotOverlays(projection);
         return new ModelRouteFrame(viewBounds, projection.Width, projection.Height, _drawing, state, projected,
             livePoint, cursorPoint, liveAngle ?? (segments.Length > 0 ? segments[^1].AngleDegrees : null),
             liveLength, segments, segments.Sum(segment => segment.LengthMm), plane is not null, _planeName,
-            _pickingPlane, foreground && (projected.Length > 0 || _profiles.Count > 1 || !_references.IsEmpty || !PlacingPointsActive), message,
+            _pickingPlane, foreground && (projected.Length > 0 || _profiles.Count > 1 || !_references.IsEmpty || !PlacingPointsActive || _slotFace is not null), message,
             thicknessEdges, widthArrows, localPoints, includesLive, _pickingPlane ? _pickSelectionName : null,
             segmentMode, guideLines.ToArray(), BuildReferenceOverlay(projection), _editMode, _planeOffsetMm,
             BuildOverallDimensions(projection),
@@ -1931,7 +2670,14 @@ public sealed class SolidWorksModelRouteTracker
                     other.Points.Select(point => projection.Normalize(other.Plane!.ToModel(point))).ToArray()))
                 .ToArray(),
             Settings.ShowSegmentNames,
-            Settings.ShowOverallDimensions);
+            Settings.ShowOverallDimensions,
+            slotOverlays.Slots,
+            slotOverlays.Face,
+            slotOverlays.Hover,
+            _placingSlots,
+            slotOverlays.HoverOutlines,
+            slotOverlays.HoverCentred,
+            slotOverlays.HoverLabel);
     }
 
     /// <summary>

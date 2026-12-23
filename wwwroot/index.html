@@ -50,7 +50,7 @@
     .table-wrap { max-height: 240px; overflow-y: auto; }
     .form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin-bottom: 12px; }
     .form label { display: grid; gap: 4px; font-size: 12px; color: #91a2ba; }
-    .form label.full { grid-column: 1 / -1; }
+    .form label.full, .form button.full { grid-column: 1 / -1; }
     .form label.check { flex-direction: row; display: flex; align-items: center; gap: 6px; align-self: end; padding-bottom: 7px; }
     input[type=number] { font: inherit; color: #e8eef7; background: #142238; border: 1px solid #2d4262; border-radius: 7px; padding: 6px 8px; width: 100%; }
     button.wide { width: 100%; padding: 9px; font-weight: 600; }
@@ -75,6 +75,14 @@
     .profile-row.active { border-color: #d98a2b; background: #2a2416; }
     .profile-row b { color: #f0a040; }
     .ref-row button { padding: 1px 7px; font-size: 12px; }
+    .slot-row { cursor: pointer; border: 1px solid transparent; }
+    .slot-row b { color: #7fd0e8; }
+    .slot-row.active { border-color: #d98a2b; background: #2a2416; }
+    .slot-row.active b { color: #f0a040; }
+    .slot-editing { margin: 0 0 8px; padding: 5px 8px; border-radius: 6px; font-size: 12px; background: #142238; color: #b7c4d6; }
+    .slot-editing.active { background: #2a2416; color: #f0c070; }
+    .card-sub { margin: 2px 0 8px; font-size: 13px; color: #b7c4d6; }
+    [hidden] { display: none !important; }
     .preview-head { display: flex; align-items: center; gap: 6px; margin: 16px 0 8px; }
     .preview-head h3 { margin: 0; }
     button.small { padding: 4px 9px; font-size: 12px; }
@@ -83,6 +91,21 @@
     #preview3d canvas { width: 100% !important; height: 100% !important; border-radius: 0; background: transparent; }
     #previewEmpty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #6f8099; pointer-events: none; }
     #previewEmpty[hidden] { display: none; }
+    #slotView { position: relative; height: 420px; border-radius: 8px; overflow: hidden; background: #0d1828; }
+    #slotView canvas { width: 100% !important; height: 100% !important; border-radius: 0; background: transparent; }
+    #slotViewEmpty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 0 30px; text-align: center; color: #6f8099; pointer-events: none; }
+    .view-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+    .view-label { position: absolute; left: 0; top: 0; white-space: nowrap; font: 600 11px Segoe UI, Arial, sans-serif; padding: 1px 5px; border-radius: 4px; background: rgba(11,18,32,.84); color: #e8eef7; font-variant-numeric: tabular-nums; }
+    .view-label.dim { color: #7fd0e8; }
+    .view-label.dim.selected { color: #f2c36b; }
+    .view-label.dim.hover { color: #37d27d; }
+    .view-label.dim.warn { color: #ff7b7b; }
+    .view-label.dim.pitch { color: #b7c4d6; font-weight: 500; }
+    .view-label.datum { color: #ff8a8a; border: 1px solid rgba(255,82,82,.75); }
+    .view-label.muted { color: #91a2ba; font-weight: 500; }
+    .view-label.axis { color: #46b3ff; background: transparent; }
+    .slot-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 8px 0 0; font-size: 12px; color: #b7c4d6; }
+    .slot-legend i { display: inline-block; width: 18px; border-top: 2px solid; vertical-align: middle; margin-right: 5px; }
     @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -156,6 +179,23 @@
         <div id="preview3d"><p id="previewEmpty">Draw a route to see the busbar.</p></div>
         <p class="hint" id="previewInfo">Drag to rotate, right-drag to pan, wheel to zoom. Front view = looking at the drawing plane as when it was picked.</p>
         </div>
+        <div class="collapsible">
+        <div class="preview-head">
+          <h3>Slot positions — what the SOLIDWORKS sketch measures</h3>
+          <span class="spacer"></span>
+          <button id="slotViewFace" class="small" title="Look straight at the slot face from outside the bar (as Normal To its sketch does), turned the way it looked in SOLIDWORKS when you pressed Use selected face">Face</button>
+          <button id="slotViewIso" class="small" title="Tilted, to see the bends and the bend corner (virtual sharp) where the face's plane meets the next leg">Iso</button>
+        </div>
+        <div id="slotView"><p id="slotViewEmpty">Select a flat busbar face in SOLIDWORKS and press Use selected face (Slots card) to see where slot positions are measured from.</p></div>
+        <div class="slot-legend">
+          <span><i style="border-color:#ff5252"></i>Measured from (in the sketch)</span>
+          <span><i style="border-color:#f2c36b"></i>Slot being edited</span>
+          <span><i style="border-color:#7fd0e8"></i>Other slots</span>
+          <span><i style="border-color:#37d27d"></i>Slot a click would add</span>
+          <span><i style="border-color:#91a2ba; border-top-style:dashed"></i>Centre line, face plane extended to the bend corner</span>
+        </div>
+        <p class="hint" id="slotViewInfo">Drag to rotate, right-drag to pan, wheel to zoom.</p>
+        </div>
       </section>
       <aside class="side">
         <div class="card">
@@ -208,7 +248,7 @@
               <option value="127">5 in (127 mm)</option>
             </select></label>
             <label title="Thickness is fixed for all busbars">Thickness<input type="text" id="thicknessMm" value="0.25 in (6.35 mm)" readonly disabled></label>
-            <label>Inner bend radius (<span class="unit">in</span>)<input type="number" id="bendRadiusMm" min="0" step="any"></label>
+            <label><span>Inner bend radius (<span class="unit">in</span>)</span><input type="number" id="bendRadiusMm" min="0" step="any"></label>
             <label>K-factor<input type="number" id="kFactor" min="0" max="1" step="0.01"></label>
             <p id="placementContext" class="placement-context" style="grid-column: 1 / -1"></p>
             <label>Thickness side
@@ -232,6 +272,83 @@
           </div>
           <button id="createBusbar" class="primary wide">Create sheet-metal busbar</button>
           <p class="hint">Check the 3D preview first. In SOLIDWORKS the dotted line shows the thickness side and the <b>W</b> arrow the width direction. After building, the busbar is checked against these choices and flipped automatically if needed.</p>
+        </div>
+        <div class="card">
+          <h3>3. Slots</h3>
+          <p class="plane-status" id="slotStatus">No face — select a flat face of the busbar in SOLIDWORKS</p>
+          <div class="btn-row" style="margin-bottom:10px">
+            <button id="slotMode" class="primary"><span id="slotModeLabel">Use selected face</span> <kbd>Num /</kbd></button>
+            <button id="cutSlots" class="primary">Cut slots</button>
+            <button id="clearSlots">Clear slots</button>
+            <button id="releaseSlotFace">Release face</button>
+          </div>
+          <p class="slot-editing" id="slotEditing">Settings for new slots</p>
+          <div class="form">
+            <label title="Shape of the cut-out">Shape
+              <select id="slotShape">
+                <option value="Slot">Slot (round ends)</option>
+                <option value="Rectangle">Rectangle</option>
+                <option value="Square">Square</option>
+                <option value="Circle">Circle (round hole)</option>
+              </select>
+            </label>
+            <label title="Sets the width (side of a square, diameter of a circle) to the bolt's clearance; the length stays as entered">Bolt size
+              <select id="slotPreset">
+                <option value="">Custom</option>
+                <option value="7.9375">1/4 in bolt (5/16 in)</option>
+                <option value="9.525">5/16 in bolt (3/8 in)</option>
+                <option value="11.1125">3/8 in bolt (7/16 in)</option>
+                <option value="14.2875">1/2 in bolt (9/16 in)</option>
+                <option value="17.4625">5/8 in bolt (11/16 in)</option>
+                <option value="6.6">M6 (6.6 mm)</option>
+                <option value="9">M8 (9 mm)</option>
+                <option value="11">M10 (11 mm)</option>
+                <option value="13.5">M12 (13.5 mm)</option>
+              </select>
+            </label>
+            <label id="slotDirectionField" title="Direction of the cut-out's long side">Direction
+              <select id="slotAlongBar">
+                <option value="true">Along the bar</option>
+                <option value="false">Across the height</option>
+              </select>
+            </label>
+            <label id="slotLengthField" title="Overall length, end to end (a slot no longer than it is wide is a round hole)"><span>Length (<span class="unit">in</span>)</span><input type="number" id="slotLengthMm" min="0" step="any"></label>
+            <label id="slotWidthField" title="Width (bolt clearance)"><span><span id="slotWidthLabel">Width</span> (<span class="unit">in</span>)</span><input type="number" id="slotWidthMm" min="0" step="any"></label>
+            <label class="check full" title="Off (default): the slot goes where you click, along the bar and up / down the height (near the dotted centre line it snaps onto it). On: a click sets only the position along the bar; the slot (and its rows) are centred on the face height."><input type="checkbox" id="slotCentreOnHeight"> Always centre on the bar height</label>
+          </div>
+          <h4 class="card-sub">Position measured from</h4>
+          <div class="form">
+            <label class="full" title="The end of the face the slot's sketch dimensions it from, along the bar. At a bend: the bend corner (virtual sharp, where the face's plane meets the next leg), not the bend line. At a bar end: the end edge. Start = the end at the tail of the ALONG arrow; the arrows (◀ ▶) show where each end is in the Slot positions view. Auto: the end at a bend; the start when both or neither are.">Along the bar
+              <select id="slotMeasureAlong">
+                <option value="Auto">Auto — the bend corner</option>
+                <option value="Start">◀ Start</option>
+                <option value="End">End ▶</option>
+              </select>
+            </label>
+            <label class="full" title="What the slot's sketch dimensions it from, across the height. Centre line: between the middles of the face's end edges (a slot on it is put on it, so it stays in the middle). Lower / upper edge: the long edge that looked lower / higher in SOLIDWORKS when the face was picked (the ACROSS arrow points up then); the arrows (▲ ▼) show where each is in the Slot positions view.">Across the height
+              <select id="slotMeasureAcross">
+                <option value="CentreLine">Centre line</option>
+                <option value="LowerEdge">Lower edge ▼</option>
+                <option value="UpperEdge">Upper edge ▲</option>
+              </select>
+            </label>
+            <label title="The slot's distance along the bar, from the end chosen above (its bend corner or end edge) to the centre of its first cut-out: the dimension its sketch gets. Type a value to move the slot there."><span><span id="slotAlongDistanceLabel">Distance along</span> (<span class="unit">in</span>)</span><input type="number" id="slotAlongDistance" step="any"></label>
+            <label title="The slot's distance across the height, from the line chosen above to the centre of its first cut-out: the dimension its sketch gets. From the centre line it stays on the side it is on; a negative value puts it on the other side. Empty or 0 = on the centre line."><span><span id="slotAcrossDistanceLabel">Distance across</span> (<span class="unit">in</span>)</span><input type="number" id="slotAcrossDistance" step="any"></label>
+            <button id="slotAddAt" class="full" title="Adds a slot with the settings above, its first cut-out at these distances from the references chosen above (across empty: on the centre line). No click in SOLIDWORKS needed.">Add slot at these distances</button>
+          </div>
+          <h4 class="card-sub">Pattern</h4>
+          <div class="form">
+            <label title="How many along the bar, the first one included (SOLIDWORKS: instances, direction 1)">Number along the bar<input type="number" id="slotCountAlong" min="1" max="100" step="1"></label>
+            <label title="Centre-to-centre distance along the bar"><span>Spacing along (<span class="unit">in</span>)</span><input type="number" id="slotSpacingAlongMm" min="0" step="any" data-flip="slotFlipAlong"></label>
+            <label class="check full" id="slotFlipAlongField" title="The copies go the other way from the first slot, which stays where it is (SOLIDWORKS: Reverse Direction of direction 1)"><input type="checkbox" id="slotFlipAlong"> <span id="slotFlipAlongText">Flip direction</span></label>
+            <label title="How many across the bar height, the first row included (SOLIDWORKS: instances, direction 2)">Rows across the height<input type="number" id="slotCountAcross" min="1" max="20" step="1"></label>
+            <label title="Centre-to-centre distance between the rows"><span>Spacing across (<span class="unit">in</span>)</span><input type="number" id="slotSpacingAcrossMm" min="0" step="any" data-flip="slotFlipAcross"></label>
+            <label class="check full" id="slotFlipAcrossField" title="The rows go the other way from the first one, which stays where it is (SOLIDWORKS: Reverse Direction of direction 2)"><input type="checkbox" id="slotFlipAcross"> <span id="slotFlipAcrossText">Flip direction</span></label>
+            <label class="check full" title="On: each slot is cut once (from a fully defined sketch: size, and position from the references chosen above, as the Slot positions view shows) and repeated with a SOLIDWORKS Linear Pattern: change the count and spacing in the pattern later. Off: every cut-out goes into one fully defined sketch and one cut."><input type="checkbox" id="slotUsePattern"> Cut as one slot + SOLIDWORKS linear pattern (editable)</label>
+          </div>
+          <button id="applySlotsToAll" class="small" title="Give every placed slot the shape, size, direction, references and pattern above">Apply to all slots</button>
+          <div id="slotList" class="ref-list"></div>
+          <p class="hint">1. In SOLIDWORKS, select a flat face of the busbar. 2. Press <b>Use selected face</b> (<kbd>Num /</kbd>): the face is outlined in blue, with <b>ALONG</b> and <b>ACROSS</b> arrows. 3. Click on the face to place a slot, anywhere along the bar and up / down its height (it snaps to reference geometry such as bolt-hole edges, onto the dotted centre line when near it, otherwise to the length step); a green preview shows it with its pattern. The new slot is selected (amber), so the card edits it: set its shape, size, pattern and <b>Position measured from</b>, and type its exact distances there (<b>From bend corner</b>, <b>From lower edge</b> …) to move it. With no slot selected, type the distances and press <b>Add slot at these distances</b> instead of clicking. With a pattern, <b>Flip direction</b> sends the copies the other way. The <b>Slot positions</b> view (left, under the 3D preview) and the red lines in SOLIDWORKS show what it is measured from, with the distances the sketch will get. Click a slot in the list to edit it again, or click it once more to stop. <kbd>Num /</kbd> or <kbd>Esc</kbd> stops placing. 4. Press <b>Cut slots</b>: each slot becomes a fully defined sketch (its size, and those two distances) and a cut, plus a <b>Linear Pattern</b> for its copies, all editable in SOLIDWORKS. In an assembly the cut goes into the busbar part, which is saved. <b>⇄</b> turns a slot along / across, <b>✕</b> removes it; <b>⚠</b> means it runs off the face or its copies overlap.</p>
         </div>
         <div class="card">
           <h3>Route</h3>
@@ -264,6 +381,7 @@
             <li><kbd>Num 1</kbd> / <kbd>Backspace</kbd> undo the last point, <kbd>Num 2</kbd> pauses.</li>
             <li><kbd>Num +</kbd> reference mode → select → <kbd>Num Enter</kbd> ADD (repeat for more groups) → <kbd>Num +</kbd> done. <kbd>Num −</kbd> clears all. The cursor snaps ON POINT / ON LINE / ALIGNED.</li>
             <li><kbd>Num *</kbd> turns point placing OFF/ON — when OFF, clicks only select in SOLIDWORKS.</li>
+            <li>Select a flat busbar face, <kbd>Num /</kbd> = place slots on it (click on the face). <kbd>Num /</kbd> or <kbd>Esc</kbd> = done, then <b>Cut slots</b>.</li>
             <li>Hotkeys work while the mouse is over the SOLIDWORKS model view, with NumLock on or off.</li>
           </ul>
           <p id="msg" style="margin:10px 0 0; font-size:12px">Waiting for SOLIDWORKS...</p>
@@ -400,6 +518,117 @@
       });
     }
 
+    // Slots: click a row to edit that slot in the card (again to stop), ⇄ along/across, ✕ remove.
+    let lastSlotListKey = '';
+    document.getElementById('slotList').addEventListener('click', event => {
+      const button = event.target.closest('button[data-slot]');
+      const row = event.target.closest('[data-slot-row]');
+      if (button) {
+        const id = Number(button.dataset.slot);
+        if (button.dataset.action === 'flip') send({ command: 'flipSlot', id });
+        else if (button.dataset.action === 'remove') send({ command: 'removeSlot', id });
+      } else if (row) {
+        send({ command: 'selectSlot', id: Number(row.dataset.slotRow) });
+      }
+    });
+
+    // How the Slot positions view shows the slot face: from outside the bar (the side it was picked from, as Normal To
+    // its sketch looks), turned by quarter turns to look as it did in SOLIDWORKS when it was picked. In the face's own
+    // axes (du along the ALONG arrow, dv along ACROSS) that is not "ALONG right, ACROSS up": the axes are a mirrored
+    // set (ACROSS = ALONG × normal), so seen from the front with ACROSS up, ALONG points left.
+    let faceTurn = 0; // quarter turns of the current slot face (turnFor)
+    function faceToScreen(turn, du, dv) { // a face direction → [right, up] in the Face view
+      const c = [1, 0, -1, 0][turn], s = [0, 1, 0, -1][turn];
+      return [-c * du - s * dv, -s * du + c * dv];
+    }
+    function turnFor(face) { // the turn whose ALONG / ACROSS best match those arrows on the SOLIDWORKS screen
+      const along = face?.screenAlong, across = face?.screenAcross;
+      let best = 0, bestScore = -Infinity;
+      for (let turn = 0; turn < 4; turn++) {
+        const [ax, ay] = faceToScreen(turn, 1, 0), [hx, hy] = faceToScreen(turn, 0, 1);
+        const score = (along ? along[0] * ax + along[1] * ay : 0) + (across ? across[0] * hx + across[1] * hy : 0)
+          + (turn % 2 === 0 ? 0.05 : 0); // a tie: the bar lies across the view
+        if (score > bestScore) { best = turn; bestScore = score; }
+      }
+      return best;
+    }
+    // ◀ ▶ ▲ ▼: where a face direction points in the Slot positions view.
+    function glyph(du, dv) {
+      const [x, y] = faceToScreen(faceTurn, du, dv);
+      return Math.abs(x) >= Math.abs(y) ? (x > 0 ? '▶' : '◀') : (y > 0 ? '▲' : '▼');
+    }
+    const named = (name, du, dv) => { const arrow = glyph(du, dv); return arrow === '◀' ? `◀ ${name}` : `${name} ${arrow}`; };
+    const endGlyph = which => glyph(which === 'end' ? 1 : -1, 0);
+    const acrossName = which => which === 'LowerEdge' ? `lower edge ${glyph(0, -1)}` : which === 'UpperEdge' ? `upper edge ${glyph(0, 1)}` : 'centre line';
+
+    // "2 in from bend corner ◀, on centre line": where a slot's SOLIDWORKS sketch measures it from (the arrows: where
+    // that end / edge is in the Slot positions view).
+    function positionText(measure) {
+      if (!measure) return '';
+      const along = measure.alongMm != null
+        ? `${len(measure.alongMm)} from ${measure.alongAtBend ? 'bend corner' : 'bar end'} ${endGlyph(measure.alongEnd)}`
+        : 'along: set by Fully Define Sketch';
+      const across = measure.onCentreLine ? 'on centre line'
+        : measure.acrossMm != null ? `${len(measure.acrossMm)} from ${acrossName(measure.acrossFrom)}` : '';
+      return across ? `${along}, ${across}` : along;
+    }
+
+    // "3/4 in × 7/16 in slot", "Ø 7/16 in hole", "1/2 in square" …
+    const isRound = slot => slot.shape === 'Circle' || (slot.shape === 'Slot' && slot.lengthMm - slot.widthMm < 1e-4);
+    const hasDirection = shape => shape === 'Slot' || shape === 'Rectangle';
+    function slotSize(slot) {
+      if (isRound(slot)) return `Ø ${len(slot.widthMm)} hole`;
+      if (slot.shape === 'Square') return `${len(slot.widthMm)} square`;
+      return `${len(slot.lengthMm)} × ${len(slot.widthMm)} ${slot.shape === 'Rectangle' ? 'rectangle' : 'slot'} ${slot.alongBar ? 'along' : 'across'}`;
+    }
+
+    function renderSlotList(slots) {
+      const key = JSON.stringify([slots ?? [], units, faceTurn]);
+      if (key === lastSlotListKey) return;
+      lastSlotListKey = key;
+      const list = document.getElementById('slotList');
+      list.innerHTML = '';
+      if (!(slots ?? []).length) {
+        const empty = document.createElement('p');
+        empty.className = 'hint';
+        empty.style.margin = '0';
+        empty.textContent = 'No slots placed.';
+        list.appendChild(empty);
+        return;
+      }
+      slots.forEach(slot => {
+        const row = document.createElement('div');
+        row.className = 'ref-row slot-row' + (slot.selected ? ' active' : '');
+        row.dataset.slotRow = slot.id;
+        row.title = slot.warning ? `${slot.name}: ${slot.warning}`
+          : slot.selected ? 'The Slots card edits this slot. Click to stop editing it.' : 'Click to edit this slot in the card';
+        const name = document.createElement('b');
+        name.textContent = slot.warning ? `${slot.name} ⚠` : slot.name;
+        if (slot.warning) name.style.color = '#ff7b7b';
+        const summary = document.createElement('span');
+        // Position of the first one as its sketch dimensions it: from the references it is measured from.
+        const position = positionText(slot.measure) || `${len(slot.alongMm)} from the middle`;
+        // The pattern, with the way its copies go (◀ ▶ ▲ ▼ as in the Slot positions view).
+        const pattern = [
+          slot.countAlong > 1 ? `${slot.countAlong} along @ ${len(Math.abs(slot.spacingAlongMm))} ${glyph(slot.spacingAlongMm < 0 ? -1 : 1, 0)}` : '',
+          slot.countAcross > 1 ? `${slot.countAcross} across @ ${len(Math.abs(slot.spacingAcrossMm))} ${slot.centreOnHeight ? 'centred' : glyph(0, slot.spacingAcrossMm < 0 ? -1 : 1)}` : '',
+        ].filter(Boolean).join(', ');
+        summary.textContent = `${position} · ${slotSize(slot)}` + (pattern ? ` · ${pattern}` : '');
+        const button = (text, action, title) => {
+          const element = document.createElement('button');
+          element.textContent = text;
+          element.title = title;
+          element.dataset.slot = slot.id;
+          element.dataset.action = action;
+          return element;
+        };
+        row.append(name, summary);
+        if (hasDirection(slot.shape) && !isRound(slot)) row.append(button('⇄', 'flip', 'Along the bar ⇄ across the height'));
+        row.append(button('✕', 'remove', 'Remove ' + slot.name));
+        list.appendChild(row);
+      });
+    }
+
     let canvasWidth = canvas.width;
     let canvasHeight = canvas.height;
     let lastViewWidth = 1;
@@ -428,7 +657,107 @@
     const trim = (value, digits) => String(Number(Number(value).toFixed(digits)));
     const len = mm => units === 'in' ? `${trim(mm / MM_PER_INCH, 3)} in` : `${trim(mm, 1)} mm`;
 
-    const lengthInputs = ['bendRadiusMm'].map(id => document.getElementById(id));
+    // Length inputs shown in the chosen unit; each id matches its settings key (mm) from the app. All are positive:
+    // an input marked data-flip (a pattern spacing) gets its sign from that Flip box (negative = the copies go
+    // against the ALONG / ACROSS arrow).
+    const slotLengthIds = ['slotLengthMm', 'slotWidthMm', 'slotSpacingAlongMm', 'slotSpacingAcrossMm'];
+    const lengthInputs = ['bendRadiusMm', ...slotLengthIds].map(id => document.getElementById(id));
+    const slotShape = document.getElementById('slotShape');
+    const slotPreset = document.getElementById('slotPreset');
+    const slotAlongBar = document.getElementById('slotAlongBar');
+    const slotWidth = document.getElementById('slotWidthMm');
+    const slotCentreOnHeight = document.getElementById('slotCentreOnHeight');
+    const slotCountAlong = document.getElementById('slotCountAlong');
+    const slotCountAcross = document.getElementById('slotCountAcross');
+    const slotUsePattern = document.getElementById('slotUsePattern');
+    const slotMeasureAlong = document.getElementById('slotMeasureAlong');
+    const slotMeasureAcross = document.getElementById('slotMeasureAcross');
+    const slotFlipAlong = document.getElementById('slotFlipAlong');
+    const slotFlipAcross = document.getElementById('slotFlipAcross');
+    const slotAlongDistance = document.getElementById('slotAlongDistance');
+    const slotAcrossDistance = document.getElementById('slotAcrossDistance');
+    const slotAddAt = document.getElementById('slotAddAt');
+    const setText = (element, text) => { if (element.textContent !== text) element.textContent = text; };
+    let lastSlotSettingsVersion = null;
+    // "◀ Start — bend corner", "End ▶ — bar end" …: what each choice is on the chosen face, and where it is in the
+    // Slot positions view.
+    let lastMeasureOptionsKey = '';
+    function updateMeasureOptions(face) {
+      const key = JSON.stringify(face ? [face.start, face.end, face.centreLineV, face.lowerV, face.upperV, faceTurn] : null);
+      if (key === lastMeasureOptionsKey) return;
+      lastMeasureOptionsKey = key;
+      const end = item => !face ? '' : !item ? ' — none (uses the other end)' : item.bendAngleDegrees != null ? ' — bend corner' : ' — bar end';
+      const has = present => !face || present ? '' : ' — none (uses the next one)';
+      const arrow = (name, du, dv) => face ? named(name, du, dv) : name;
+      slotMeasureAlong.options[1].text = `${arrow('Start', -1, 0)}${end(face?.start)}`;
+      slotMeasureAlong.options[2].text = `${arrow('End', 1, 0)}${end(face?.end)}`;
+      slotMeasureAcross.options[0].text = `Centre line${has(face?.centreLineV != null)}`;
+      slotMeasureAcross.options[1].text = `${arrow('Lower edge', 0, -1)}${has(face?.lowerV != null)}`;
+      slotMeasureAcross.options[2].text = `${arrow('Upper edge', 0, 1)}${has(face?.upperV != null)}`;
+    }
+    // Flip direction appears once there is a pattern that way, and says which way the copies go (as in the view).
+    function updatePatternFlips() {
+      document.getElementById('slotFlipAlongField').hidden = !(Number(slotCountAlong.value) > 1);
+      document.getElementById('slotFlipAcrossField').hidden = !(Number(slotCountAcross.value) > 1);
+      setText(document.getElementById('slotFlipAlongText'), `Flip direction — copies go ${glyph(slotFlipAlong.checked ? -1 : 1, 0)}`);
+      slotFlipAcross.disabled = slotCentreOnHeight.checked;
+      setText(document.getElementById('slotFlipAcrossText'), slotCentreOnHeight.checked
+        ? 'Flip direction — off: the rows are centred on the height'
+        : `Flip direction — rows go ${glyph(0, slotFlipAcross.checked ? -1 : 1)}`);
+    }
+    // The distances the slot's sketch gets, from the references chosen above (the selected slot's, else what a new
+    // slot would be measured from). For the selected slot they show its distances: typing one moves it. With none
+    // selected they are typed for Add slot at these distances.
+    function updatePositionFields(data, edited) {
+      const face = data?.slotFaceInfo;
+      const measure = edited?.measure ?? data?.slotCardMeasure;
+      const centred = edited ? !!edited.centreOnHeight : slotCentreOnHeight.checked;
+      setText(document.getElementById('slotAlongDistanceLabel'), !face ? 'Distance along'
+        : !measure?.alongEnd ? 'From the face middle' : `From ${measure.alongAtBend ? 'bend corner' : 'bar end'} ${endGlyph(measure.alongEnd)}`);
+      setText(document.getElementById('slotAcrossDistanceLabel'), !face ? 'Distance across' : centred ? 'Across: centred'
+        : !measure?.acrossFrom ? 'From the face middle' : `From ${acrossName(measure.acrossFrom)}`);
+      slotAlongDistance.disabled = !face;
+      slotAcrossDistance.disabled = !face || centred;
+      slotAddAt.hidden = !!edited;
+      slotAddAt.disabled = !face;
+      if (!edited || !measure) return; // typed values for a new slot stay as typed
+      const digits = units === 'in' ? 4 : 2;
+      const show = (input, text) => { if (document.activeElement !== input && input.value !== text) input.value = text; };
+      show(slotAlongDistance, trim(fromMm(measure.alongMm ?? measure.seedU), digits));
+      show(slotAcrossDistance, centred ? '' : trim(fromMm(measure.onCentreLine ? 0 : measure.acrossMm ?? measure.seedV), digits));
+    }
+    // The bolt preset shows "Custom" unless the width is one of its clearance sizes.
+    const syncSlotPreset = () => {
+      const widthMm = toMm(Number(slotWidth.value));
+      const match = [...slotPreset.options].find(option => option.value && Math.abs(Number(option.value) - widthMm) < 0.01);
+      slotPreset.value = match ? match.value : '';
+    };
+    // Square and circle have one size (side / diameter) and no direction.
+    const updateSlotShapeFields = () => {
+      const shape = slotShape.value;
+      document.getElementById('slotLengthField').hidden = !hasDirection(shape);
+      document.getElementById('slotDirectionField').hidden = !hasDirection(shape);
+      document.getElementById('slotWidthLabel').textContent = shape === 'Square' ? 'Side' : shape === 'Circle' ? 'Diameter' : 'Width';
+    };
+    // The card shows the selected slot's values (or the settings for new slots) as the app has them.
+    function fillSlotCard(settings) {
+      slotShape.value = settings.slotShape ?? 'Slot';
+      slotAlongBar.value = settings.slotAlongBar === false ? 'false' : 'true';
+      slotCentreOnHeight.checked = settings.slotCentreOnHeight !== false;
+      slotCountAlong.value = settings.slotCountAlong ?? 1;
+      slotCountAcross.value = settings.slotCountAcross ?? 1;
+      slotUsePattern.checked = settings.slotUsePattern !== false;
+      slotMeasureAlong.value = settings.slotMeasureAlong ?? 'Auto';
+      slotMeasureAcross.value = settings.slotMeasureAcross ?? 'CentreLine';
+      slotLengthIds.forEach(id => { // a spacing shows its size; its sign is the Flip box
+        if (settings[id] != null) document.getElementById(id).value = trim(fromMm(Math.abs(settings[id])), units === 'in' ? 4 : 2);
+      });
+      slotFlipAlong.checked = settings.slotSpacingAlongMm < 0;
+      slotFlipAcross.checked = settings.slotSpacingAcrossMm < 0;
+      syncSlotPreset();
+      updateSlotShapeFields();
+      updatePatternFlips();
+    }
     const busbarHeight = document.getElementById('widthMm'); // busbar height = width across the plane, 3–5 in
     const selectBusbarHeight = mm => {
       const options = [...busbarHeight.options].map(option => Number(option.value));
@@ -451,7 +780,7 @@
       units = newUnits;
       unitsSelect.value = units;
       document.querySelectorAll('.unit').forEach(element => element.textContent = units);
-      lengthInputs.forEach((input, i) => input.value = trim(fromMm(lengthsMm[i]), units === 'in' ? 4 : 2));
+      lengthInputs.forEach((input, i) => input.value = trim(fromMm(input.dataset.flip ? Math.abs(lengthsMm[i]) : lengthsMm[i]), units === 'in' ? 4 : 2));
       if (latestData?.planeOffsetMm != null) planeOffset.value = trim(fromMm(latestData.planeOffsetMm), units === 'in' ? 4 : 2);
       refLineOffset.value = trim(fromMm(refLineOffsetMm), units === 'in' ? 4 : 2);
       lastSegmentsKey = '';
@@ -460,9 +789,31 @@
     function sendSettings() {
       const message = { command: 'settings', units, angleStep: Number(angleStep.value), lengthStepMm: Number(lengthStep.value),
         pauseAfterEachPoint: pauseEach.checked, showSegmentNames: showSegmentNames.checked, showOverallDimensions: showOverallDimensions.checked, mouseModes: mouseModes.checked, snapToReferences: snapToReferences.checked, alignToModelAxes: alignToModelAxes.checked, widthPlacement: widthPlacement.value, thicknessSide: thicknessSide.value, material: material.value };
-      lengthInputs.forEach(input => { if (input.value !== '' && Number(input.value) > 0) message[input.id] = toMm(Number(input.value)); });
+      lengthInputs.forEach(input => {
+        const value = Number(input.value);
+        if (input.value === '' || !Number.isFinite(value) || value === 0) return;
+        if (input.dataset.flip) { // a pattern spacing: its size here, its direction from the Flip box (typing −x flips it)
+          const flip = document.getElementById(input.dataset.flip);
+          if (value < 0) {
+            flip.checked = !flip.checked;
+            input.value = trim(-value, units === 'in' ? 4 : 2);
+          }
+          message[input.id] = toMm(Math.abs(value)) * (flip.checked ? -1 : 1);
+        } else if (value > 0) {
+          message[input.id] = toMm(value);
+        }
+      });
+      updatePatternFlips();
       message.widthMm = Number(busbarHeight.value);
       if (kFactor.value !== '' && kFactor.checkValidity()) message.kFactor = Number(kFactor.value);
+      message.slotShape = slotShape.value;
+      message.slotAlongBar = slotAlongBar.value === 'true';
+      message.slotCentreOnHeight = slotCentreOnHeight.checked;
+      message.slotUsePattern = slotUsePattern.checked;
+      message.slotMeasureAlong = slotMeasureAlong.value;
+      message.slotMeasureAcross = slotMeasureAcross.value;
+      if (slotCountAlong.value !== '' && slotCountAlong.checkValidity()) message.slotCountAlong = Number(slotCountAlong.value);
+      if (slotCountAcross.value !== '' && slotCountAcross.checkValidity()) message.slotCountAcross = Number(slotCountAcross.value);
       if (refLineOffset.value !== '' && Number(refLineOffset.value) >= 0) {
         refLineOffsetMm = toMm(Number(refLineOffset.value));
         message.refLineOffsetMm = refLineOffsetMm;
@@ -472,18 +823,47 @@
 
     unitsSelect.addEventListener('change', () => {
       const currentMm = lengthInputs.map(input => toMm(Number(input.value)));
+      const distancesMm = [slotAlongDistance, slotAcrossDistance].map(input => typedMm(input)); // typed for a new slot
       if (refLineOffset.value !== '' && Number(refLineOffset.value) >= 0) refLineOffsetMm = toMm(Number(refLineOffset.value));
       const stepMm = Number(lengthStep.value);
       applyUnits(unitsSelect.value, currentMm);
+      [slotAlongDistance, slotAcrossDistance].forEach((input, i) => {
+        if (distancesMm[i] != null) input.value = trim(fromMm(distancesMm[i]), units === 'in' ? 4 : 2);
+      });
       fillLengthSteps(stepMm);
       sendSettings();
       draw(latestData);
       renderPanel(latestData);
     });
-    [angleStep, lengthStep, busbarHeight, pauseEach, showSegmentNames, showOverallDimensions, mouseModes, snapToReferences, alignToModelAxes, refLineOffset, material, widthPlacement, thicknessSide, kFactor, ...lengthInputs].forEach(control => control.addEventListener('change', sendSettings));
+    [angleStep, lengthStep, busbarHeight, pauseEach, showSegmentNames, showOverallDimensions, mouseModes, snapToReferences, alignToModelAxes, refLineOffset, material, widthPlacement, thicknessSide, kFactor, slotShape, slotAlongBar, slotCentreOnHeight, slotCountAlong, slotCountAcross, slotUsePattern, slotMeasureAlong, slotMeasureAcross, slotFlipAlong, slotFlipAcross, ...lengthInputs].forEach(control => control.addEventListener('change', sendSettings));
+    [slotCountAlong, slotCountAcross].forEach(input => input.addEventListener('input', updatePatternFlips));
+    // Typed distances (in the units shown) → mm; null when empty or not a number.
+    const typedMm = input => input.value.trim() === '' || !Number.isFinite(Number(input.value)) ? null : toMm(Number(input.value));
+    // A distance typed for the selected slot moves it (Enter or leaving the box).
+    [slotAlongDistance, slotAcrossDistance].forEach(input => input.addEventListener('change', () => {
+      const edited = (latestData?.slots ?? []).find(slot => slot.selected);
+      const mm = typedMm(input);
+      if (edited && mm != null) send({ command: 'slotPosition', id: edited.id, [input === slotAlongDistance ? 'alongMm' : 'acrossMm']: mm });
+    }));
+    slotAddAt.addEventListener('click', () => {
+      const alongMm = typedMm(slotAlongDistance);
+      if (alongMm == null) {
+        slotAlongDistance.focus();
+        return;
+      }
+      const acrossMm = slotAcrossDistance.disabled ? null : typedMm(slotAcrossDistance);
+      send(acrossMm == null ? { command: 'addSlotAt', alongMm } : { command: 'addSlotAt', alongMm, acrossMm });
+    });
+    slotWidth.addEventListener('change', syncSlotPreset);
+    slotShape.addEventListener('change', updateSlotShapeFields);
+    slotPreset.addEventListener('change', () => {
+      if (!slotPreset.value) return;
+      slotWidth.value = trim(fromMm(Number(slotPreset.value)), units === 'in' ? 4 : 2);
+      sendSettings();
+    });
     fillLengthSteps(0);
     ['flipThickness', 'flipWidth'].forEach(id => document.getElementById(id).addEventListener('click', () => send({ command: id })));
-    ['undo', 'pause', 'finish', 'continue', 'clear', 'pickPlane', 'cancelPick', 'useSelectedPlane', 'releasePlane', 'pickReferences', 'addReferences', 'cancelReferences', 'clearReferences', 'togglePlacing', 'createSketch', 'createBusbar', 'newProfile', 'createAllBusbars'].forEach(id =>
+    ['undo', 'pause', 'finish', 'continue', 'clear', 'pickPlane', 'cancelPick', 'useSelectedPlane', 'releasePlane', 'pickReferences', 'addReferences', 'cancelReferences', 'clearReferences', 'togglePlacing', 'createSketch', 'createBusbar', 'newProfile', 'createAllBusbars', 'slotMode', 'cutSlots', 'clearSlots', 'releaseSlotFace', 'applySlotsToAll'].forEach(id =>
       document.getElementById(id).addEventListener('click', () => send({ command: id })));
     const editButton = document.getElementById('editMode');
     editButton.addEventListener('click', () => send({ command: 'editMode', enabled: !latestData?.editMode }));
@@ -631,6 +1011,35 @@
       const refCount = (refs?.groups ?? []).length;
       renderReferenceList(refs?.groups);
       renderProfileList(data?.profiles);
+      faceTurn = turnFor(data?.slotFaceInfo); // before anything shows ◀ ▶ ▲ ▼
+      renderSlotList(data?.slots);
+      updateMeasureOptions(data?.slotFaceInfo);
+      const placingSlots = !!data?.placingSlots;
+      const slotModeButton = document.getElementById('slotMode');
+      const slotCount = (data?.slots ?? []).length;
+      document.getElementById('slotModeLabel').textContent = placingSlots ? 'Done placing' : 'Use selected face';
+      slotModeButton.classList.toggle('active', placingSlots);
+      document.getElementById('cutSlots').disabled = !slotCount;
+      document.getElementById('clearSlots').disabled = !slotCount;
+      document.getElementById('applySlotsToAll').disabled = !slotCount;
+      document.getElementById('releaseSlotFace').disabled = !data?.slotFace;
+      const slotStatus = document.getElementById('slotStatus');
+      slotStatus.className = 'plane-status' + (placingSlots ? ' picking' : data?.slotFace ? ' locked' : '');
+      slotStatus.textContent = !data?.slotFace ? 'No face — select a flat face of the busbar in SOLIDWORKS, then Use selected face'
+        : placingSlots ? `Placing on the ${data.slotFace} — click on it. ${slotCount} slot(s). Num / = done`
+        : `${data.slotFace}: ${slotCount} slot(s) placed` + (slotCount ? ' — press Cut slots' : ' — Use selected face (Num /) to place more');
+      const editedSlot = (data?.slots ?? []).find(slot => slot.selected);
+      const slotEditing = document.getElementById('slotEditing');
+      slotEditing.className = 'slot-editing' + (editedSlot ? ' active' : '');
+      slotEditing.textContent = editedSlot ? `Editing ${editedSlot.name} — changes apply to it (click it in the list to stop)` : 'Settings for new slots';
+      document.getElementById('applySlotsToAll').hidden = slotCount < 2;
+      // The app changed the card's values itself (a slot was selected or turned): show them.
+      if (settingsSynced && data?.settings && data.slotSettingsVersion !== lastSlotSettingsVersion) {
+        lastSlotSettingsVersion = data.slotSettingsVersion;
+        fillSlotCard(data.settings);
+      }
+      updatePositionFields(data, editedSlot);
+      updatePatternFlips();
 
       const placing = data?.placingPoints === true;
       const placingButton = document.getElementById('togglePlacing');
@@ -715,6 +1124,8 @@
         fillLengthSteps(data.settings.lengthStepMm);
         kFactor.value = data.settings.kFactor;
         material.value = data.settings.material;
+        fillSlotCard(data.settings);
+        lastSlotSettingsVersion = data.slotSettingsVersion;
       }
 
       // Sides can also be flipped from SOLIDWORKS (Num 5 / Num 6): keep the selects in sync.
@@ -821,6 +1232,7 @@
           renderPanel(latestData);
           draw(latestData);
           preview.update(latestData);
+          slotView.update(latestData);
         });
       });
     }
@@ -1068,6 +1480,481 @@
           `Plane offset: ${len(data.planeOffsetMm ?? 0)}. Thickness: ${thicknessSide.selectedOptions[0]?.text ?? ''}, width: ${widthPlacement.selectedOptions[0]?.text ?? ''}. Blue arrow = plane front.`;
 
         if (!hasFitted) { hasFitted = true; setView('iso'); } else { render(); }
+      }
+
+      resize();
+      return { update };
+    })();
+  </script>
+  <script>
+    // ===== Slot positions (three.js) =====
+    // Everything is built in the slot face's own coordinates (mm, as the app sends them): u along the bar (the ALONG
+    // arrow), v across its height (the ACROSS arrow), n out of the face; the bar's material is behind it (n from
+    // −thickness to 0). Those axes are a mirrored set (ACROSS = ALONG × normal), so the model group maps them into the
+    // scene with u reversed, which shows the bar as it is rather than its mirror image, and turns them about the normal
+    // (faceTurn) so the face looks as it did in SOLIDWORKS when it was picked. Face looks at it from outside the bar.
+    // Red = what each slot's SOLIDWORKS sketch measures from: the bend corner (virtual sharp, where the face's plane meets
+    // the next leg) or the bar end, and the centre line or a long edge. The numbers are the sketch's dimensions; the app
+    // works them out from the same face references the sketch uses.
+    const slotView = (() => {
+      const host = document.getElementById('slotView');
+      const empty = document.getElementById('slotViewEmpty');
+      const info = document.getElementById('slotViewInfo');
+      if (!window.THREE || !THREE.OrbitControls) {
+        empty.textContent = 'Slot view unavailable (three.js did not load).';
+        return { update() {} };
+      }
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setPixelRatio(window.devicePixelRatio || 1);
+      host.appendChild(renderer.domElement);
+      const labelLayer = document.createElement('div');
+      labelLayer.className = 'view-labels';
+      host.appendChild(labelLayer);
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.OrthographicCamera(-100, 100, 100, -100, -1e6, 1e6);
+      const controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = false;
+      controls.addEventListener('change', render);
+      scene.add(new THREE.HemisphereLight(0xdde8ff, 0x203040, 0.9));
+      const sun = new THREE.DirectionalLight(0xffffff, 0.6);
+      scene.add(camera);
+      camera.add(sun);
+      sun.position.set(1, 1.5, 2);
+
+      const RED = 0xff5252, AMBER = 0xf2c36b, CYAN = 0x7fd0e8, GREEN = 0x37d27d, GREY = 0x91a2ba, BLUE = 0x46b3ff, WARN = 0xff7b7b;
+      const LOOKS = {
+        Copper: { face: 0x5c3d24, body: 0x8a5530, edge: 0xc87a40 },
+        Aluminium: { face: 0x485058, body: 0x7d848c, edge: 0xb8bec6 },
+      };
+      const model = new THREE.Group(); // face (u, v, n) → scene: u reversed, turned about n (set in buildFace)
+      model.matrixAutoUpdate = false;
+      const faceGroup = new THREE.Group(); // the face, its bends and ends: rebuilt when the face changes
+      const slotGroup = new THREE.Group(); // references in use, slots and their dimensions: rebuilt when they change
+      model.add(faceGroup, slotGroup);
+      scene.add(model);
+      const faceLabels = [], slotLabels = [];
+      let faceKey = null, slotKey = null, face = null, bounds = null;
+      let viewHalf = 100, view = 'face', fitted = false;
+      let isoSide = -1; // the end Iso looks from: the one the Slots card's slot is measured from (−1 start, +1 end)
+      let unit = 1; // drawing scale (mm): gaps, arrow heads and dashes grow with the face
+
+      const point = (x, y, z = 0) => new THREE.Vector3(x, y, z);
+      const toPoints = flat => { const points = []; for (let i = 0; i + 1 < flat.length; i += 2) points.push(point(flat[i], flat[i + 1])); return points; };
+
+      // Annotation lines are drawn over the model (no depth test), so a corner inside a bend still shows.
+      function addLine(group, points, colour, { dash = 0, opacity = 1 } = {}) {
+        const options = { color: colour, depthTest: false, transparent: opacity < 1, opacity };
+        const material = dash > 0
+          ? new THREE.LineDashedMaterial({ ...options, dashSize: dash * unit, gapSize: 1.6 * unit })
+          : new THREE.LineBasicMaterial(options);
+        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), material);
+        if (dash > 0) line.computeLineDistances();
+        line.renderOrder = 10;
+        group.add(line);
+        return line;
+      }
+
+      function arrowHead(group, tip, dx, dy, colour) { // pointing along (dx, dy)
+        const size = 2.6 * unit, half = 0.9 * unit;
+        const geometry = new THREE.BufferGeometry().setFromPoints([tip,
+          point(tip.x - dx * size - dy * half, tip.y - dy * size + dx * half),
+          point(tip.x - dx * size + dy * half, tip.y - dy * size - dx * half)]);
+        const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: colour, side: THREE.DoubleSide, depthTest: false }));
+        mesh.renderOrder = 11;
+        group.add(mesh);
+      }
+
+      // A label at a face point, set off from it toward the face direction [du, dv] (null: centred on it); render()
+      // turns that into above / below / left / right (or a corner, for a diagonal) for however the view is turned, and
+      // keeps it off the labels of lower rank: the face's own, the red references, the Slots card's slot (and any with
+      // a warning), the other slots, then the slot a click would add (a pattern's pitch just after its slot's own).
+      const U_PLUS = [1, 0], U_MINUS = [-1, 0], V_PLUS = [0, 1], V_MINUS = [0, -1];
+      const rankOf = kind => /\b(axis|muted)\b/.test(kind) ? 0 : /\bdatum\b/.test(kind) ? 1
+        : /\b(selected|warn)\b/.test(kind) ? 2 : /\bhover\b/.test(kind) ? 4 : 3;
+      function addLabel(list, text, at, kind = '', toward = null, rank = rankOf(kind)) {
+        const element = document.createElement('div');
+        element.className = 'view-label' + (kind ? ' ' + kind : '');
+        element.textContent = text;
+        labelLayer.appendChild(element);
+        list.push({ element, at, toward: toward ? point(toward[0], toward[1]) : null, rank });
+      }
+
+      // A linear dimension as in the sketch: from a reference at "from" to a centre at "to", along u (horizontal) or v,
+      // its line at "level"; the value in the middle, on the side "side" (+1 / −1 in v for horizontal, in u otherwise).
+      function addDimension(horizontal, from, to, level, colour, text, kind, side = 1, rank = rankOf(kind)) {
+        const at = (s, l) => horizontal ? point(s, l) : point(l, s);
+        const a = at(from, level), b = at(to, level);
+        addLine(slotGroup, [a, b], colour);
+        if (Math.abs(to - from) > 6 * unit) {
+          const d = Math.sign(to - from);
+          arrowHead(slotGroup, b, horizontal ? d : 0, horizontal ? 0 : d, colour);
+          arrowHead(slotGroup, a, horizontal ? -d : 0, horizontal ? 0 : -d, colour);
+        }
+        addLabel(slotLabels, text, at((from + to) / 2, level), kind, horizontal ? [0, side] : [side, 0], rank);
+      }
+
+      function clear(group, labels) {
+        while (group.children.length) {
+          const child = group.children[group.children.length - 1];
+          group.remove(child);
+          child.geometry?.dispose();
+          (Array.isArray(child.material) ? child.material : [child.material]).forEach(material => material?.dispose());
+        }
+        labels.forEach(label => label.element.remove());
+        labels.length = 0;
+      }
+
+      // Where a label goes (screen px) clear of those already placed: its own place if that is clear, else the nearest
+      // place just beside the labels in its way (moving back toward its point costs double), not out of the view if it
+      // was in it. Turned views stack things differently (a vertical leg lines the references up across the top).
+      const GAP = 3;
+      const clashes = (a, b) => a.x < b.x + b.w + GAP && b.x < a.x + a.w + GAP && a.y < b.y + b.h + GAP && b.y < a.y + a.h + GAP;
+      function clearSpot(item, placed, width, height) {
+        if (!placed.some(other => clashes(item, other))) return item;
+        const overflow = r => Math.max(0, -r.x) + Math.max(0, r.x + r.w - width) + Math.max(0, -r.y) + Math.max(0, r.y + r.h - height);
+        const allowed = overflow(item) + 0.5;
+        const cost = r => {
+          const mx = r.x - item.x, my = r.y - item.y;
+          return Math.hypot(mx, my) * (mx * item.wx + my * item.wy < 0 ? 2 : 1);
+        };
+        const step = GAP + 0.5;
+        let frontier = [item], best = null, bestCost = Infinity;
+        for (let round = 0; round < 3 && !best && frontier.length; round++) {
+          const next = [];
+          for (const from of frontier) for (const other of placed) {
+            if (!clashes(from, other)) continue;
+            for (const spot of [{ ...from, x: other.x - from.w - step }, { ...from, x: other.x + other.w + step },
+              { ...from, y: other.y - from.h - step }, { ...from, y: other.y + other.h + step }]) {
+              const spotCost = cost(spot);
+              if (spotCost >= bestCost || overflow(spot) > allowed) continue;
+              if (placed.some(o => clashes(spot, o))) next.push(spot);
+              else { best = spot; bestCost = spotCost; }
+            }
+          }
+          frontier = next.sort((a, b) => cost(a) - cost(b)).slice(0, 24);
+        }
+        return best ?? item;
+      }
+
+      const projected = new THREE.Vector3(), towards = new THREE.Vector3();
+      function render() {
+        renderer.render(scene, camera); // also brings model.matrixWorld up to date
+        const width = host.clientWidth, height = host.clientHeight;
+        const shown = [];
+        for (const label of faceLabels.concat(slotLabels)) {
+          projected.copy(label.at).applyMatrix4(model.matrixWorld).project(camera);
+          const inside = Math.abs(projected.x) <= 1.02 && Math.abs(projected.y) <= 1.02;
+          label.element.hidden = !inside;
+          if (!inside) continue;
+          let wx = 0, wy = 0; // the side of its point it goes on, in screen x (right) and y (down): −1, 0 (centred), +1
+          if (label.toward) { // which way its face direction points on screen now
+            towards.copy(label.at).add(label.toward).applyMatrix4(model.matrixWorld).project(camera);
+            const sx = (towards.x - projected.x) * width, sy = (projected.y - towards.y) * height;
+            const most = Math.max(Math.abs(sx), Math.abs(sy));
+            if (most > 1e-6) {
+              const way = s => Math.abs(s) < 0.38 * most ? 0 : Math.sign(s); // a diagonal sets both
+              wx = way(sx);
+              wy = way(sy);
+            }
+          }
+          shown.push({ label, wx, wy, px: (projected.x + 1) / 2 * width, py: (1 - projected.y) / 2 * height });
+        }
+        for (const item of shown) { // sizes after every hidden is set: one layout
+          item.w = item.label.element.offsetWidth;
+          item.h = item.label.element.offsetHeight;
+          item.x = item.px + [-item.w - 6, -item.w / 2, 6][item.wx + 1];
+          item.y = item.py + [-item.h - 4, -item.h / 2, 4][item.wy + 1];
+        }
+        const placed = [];
+        for (const item of shown.sort((a, b) => a.label.rank - b.label.rank)) {
+          const spot = clearSpot(item, placed, width, height);
+          placed.push(spot);
+          item.label.element.style.transform = `translate(${spot.x.toFixed(1)}px, ${spot.y.toFixed(1)}px)`;
+        }
+      }
+
+      function frame() { // the orthographic view: viewHalf mm from the middle to the top edge
+        const aspect = (host.clientWidth || 1) / (host.clientHeight || 1);
+        camera.left = -viewHalf * aspect;
+        camera.right = viewHalf * aspect;
+        camera.top = viewHalf;
+        camera.bottom = -viewHalf;
+        camera.updateProjectionMatrix();
+      }
+
+      function resize() {
+        renderer.setSize(host.clientWidth || 1, host.clientHeight || 1, false);
+        if (!fitted && face && host.clientWidth > 0) { fitted = true; setView(view); return; }
+        frame();
+        render();
+      }
+      new ResizeObserver(resize).observe(host);
+
+      // Face: straight at the face from outside the bar, as Normal To its sketch looks, turned as in SOLIDWORKS. Iso:
+      // tilted, from below and from the end slots are measured from, so its bend and the corner (virtual sharp) are in
+      // front of the face. (Directions in face axes, taken into the scene by the model group.)
+      function setView(kind) {
+        view = kind;
+        if (!bounds) { render(); return; }
+        const centre = bounds.getCenter(new THREE.Vector3());
+        const direction = (kind === 'iso' ? point(0.55 * isoSide, -0.75, 0.8) : point(0, 0, 1)).transformDirection(model.matrixWorld);
+        const extent = Math.max(bounds.getSize(new THREE.Vector3()).length(), 50);
+        camera.zoom = 1;
+        camera.near = -extent * 4; // the model stays within ±extent of the target while it is turned
+        camera.far = extent * 8;
+        camera.position.copy(centre).add(direction.normalize().multiplyScalar(extent * 2));
+        controls.target.copy(centre);
+        controls.update(); // looks at the target
+        camera.updateMatrixWorld();
+        const right = point(1, 0, 0).applyQuaternion(camera.quaternion);
+        const up = point(0, 1, 0).applyQuaternion(camera.quaternion);
+        const aspect = (host.clientWidth || 1) / (host.clientHeight || 1);
+        let half = 10;
+        for (const x of [bounds.min.x, bounds.max.x]) for (const y of [bounds.min.y, bounds.max.y]) for (const z of [bounds.min.z, bounds.max.z]) {
+          const offset = point(x, y, z).sub(centre);
+          half = Math.max(half, Math.abs(offset.dot(up)), Math.abs(offset.dot(right)) / aspect);
+        }
+        viewHalf = half * 1.15;
+        frame();
+        render();
+      }
+      document.getElementById('slotViewFace').addEventListener('click', () => setView('face'));
+      document.getElementById('slotViewIso').addEventListener('click', () => setView('iso'));
+
+      // ---- the face (its own part's shape: outline and holes) as a slab of the bar's thickness, with its ends
+      function buildFace(faceInfo, settings) {
+        clear(faceGroup, faceLabels);
+        face = faceInfo;
+        bounds = null;
+        // Face axes → scene, as the Face view shows them (the same mapping the ◀ ▶ ▲ ▼ in the card use).
+        const [ux, uy] = faceToScreen(faceTurn, 1, 0), [vx, vy] = faceToScreen(faceTurn, 0, 1);
+        model.matrix.set(ux, vx, 0, 0, uy, vy, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+        model.updateMatrixWorld(true);
+        if (!face) return;
+        const thickness = settings?.thicknessMm > 0 ? settings.thicknessMm : 6.35;
+        const look = LOOKS[settings?.material] ?? LOOKS.Copper;
+        unit = Math.max(2 * face.halfLengthMm, 2 * face.halfHeightMm, 10) / 120;
+
+        const outer = face.loops.find(loop => loop.outer);
+        const outline = outer ? toPoints(outer.points)
+          : [point(-face.halfLengthMm, -face.halfHeightMm), point(face.halfLengthMm, -face.halfHeightMm), point(face.halfLengthMm, face.halfHeightMm), point(-face.halfLengthMm, face.halfHeightMm)];
+        const shape = new THREE.Shape(outline.map(p => new THREE.Vector2(p.x, p.y)));
+        face.loops.filter(loop => !loop.outer).forEach(loop => shape.holes.push(new THREE.Path(toPoints(loop.points).map(p => new THREE.Vector2(p.x, p.y)))));
+        const slab = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false, curveSegments: 1 });
+        slab.translate(0, 0, -thickness);
+        const body = new THREE.MeshLambertMaterial({ color: look.body, side: THREE.DoubleSide });
+        faceGroup.add(new THREE.Mesh(slab, [new THREE.MeshBasicMaterial({ color: look.face, side: THREE.DoubleSide }), body]));
+        faceGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(slab, 30), new THREE.LineBasicMaterial({ color: look.edge })));
+        // The face's outline, blue as over SOLIDWORKS.
+        (outer ? face.loops : [{ points: outline.flatMap(p => [p.x, p.y]) }]).forEach(loop => {
+          const points = toPoints(loop.points);
+          if (points.length > 2) addLine(faceGroup, [...points, points[0]], BLUE, { opacity: 0.9 });
+        });
+
+        if (face.start) addEnd(face.start, -1, thickness, look);
+        if (face.end) addEnd(face.end, 1, thickness, look);
+
+        // ALONG / ACROSS, below the middle of the face.
+        const x0 = 0, y0 = -face.halfHeightMm - 14 * unit, length = 10 * unit;
+        addLine(faceGroup, [point(x0, y0), point(x0 + length, y0)], BLUE);
+        arrowHead(faceGroup, point(x0 + length, y0), 1, 0, BLUE);
+        addLine(faceGroup, [point(x0, y0), point(x0, y0 + length)], BLUE);
+        arrowHead(faceGroup, point(x0, y0 + length), 0, 1, BLUE);
+        addLabel(faceLabels, 'ALONG', point(x0 + length, y0), 'axis', U_PLUS);
+        addLabel(faceLabels, 'ACROSS', point(x0, y0 + length), 'axis', U_MINUS);
+
+        bounds = new THREE.Box3().setFromObject(faceGroup).expandByScalar(8 * unit);
+      }
+
+      // An end of the face (side −1: the start, at the tail of the ALONG arrow; +1: the end). At a bar end only its edge.
+      // At a bend: the bend and the start of the next leg (a cross-section a = out from the edge, w = out of the face,
+      // swept across the height), and its corner, where the face's plane and the next leg's face meet (dashed).
+      function addEnd(end, side, thickness, look) {
+        // Its label: below the face, from the end inward (so it never hangs off the view).
+        const arrow = side < 0 ? named('Start', -1, 0) : named('End', 1, 0);
+        if (end.bendAngleDegrees == null || !(end.bendRadiusMm > 0)) {
+          addLabel(faceLabels, `${arrow}: bar end`, point(end.u, end.lowV - 3 * unit), 'muted', [-side, -1]);
+          return;
+        }
+
+        const theta = end.bendAngleDegrees * Math.PI / 180;
+        const radius = end.bendRadiusMm;                   // on the face's side of the bend
+        const turn = end.bendTowardNormal ? 1 : -1;        // the bar turns to the face's front (+Z) or behind it
+        const otherRadius = Math.abs(thickness + turn * radius);
+        const angleAt = t => -turn * Math.PI / 2 + turn * t;
+        const onArc = (r, t) => ({ a: r * Math.cos(angleAt(t)), w: turn * radius + r * Math.sin(angleAt(t)) });
+        const heading = { a: -turn * Math.sin(angleAt(theta)), w: turn * Math.cos(angleAt(theta)) }; // along the next leg
+        const stub = Math.min(Math.max(0.5 * face.halfLengthMm, 12), 60);
+        const steps = Math.max(6, Math.ceil(theta / (Math.PI / 36)));
+        const faceSide = [], otherSide = [];
+        for (let i = 0; i <= steps; i++) {
+          faceSide.push(onArc(radius, theta * i / steps));
+          otherSide.push(onArc(otherRadius, theta * i / steps));
+        }
+        const faceTip = faceSide[steps], otherTip = otherSide[steps];
+        const section = [...faceSide,
+          { a: faceTip.a + heading.a * stub, w: faceTip.w + heading.w * stub },
+          { a: otherTip.a + heading.a * stub, w: otherTip.w + heading.w * stub },
+          ...otherSide.reverse()];
+        const geometry = new THREE.ExtrudeGeometry(new THREE.Shape(section.map(p => new THREE.Vector2(p.a, p.w))),
+          { depth: Math.max(end.highV - end.lowV, 0.1), bevelEnabled: false, curveSegments: 1 });
+        // (a, w, across) → face (u, v, z)
+        geometry.applyMatrix4(new THREE.Matrix4().set(side, 0, 0, end.u, 0, 0, 1, end.lowV, 0, 1, 0, 0, 0, 0, 0, 1));
+        faceGroup.add(new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color: look.body, side: THREE.DoubleSide })));
+        faceGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 30), new THREE.LineBasicMaterial({ color: look.edge })));
+
+        // The corner (virtual sharp): the face's plane and the next leg's face on this side, extended until they meet.
+        const at = (a, w, v) => point(end.u + side * a, v, w);
+        const setback = end.setbackMm;
+        [end.lowV, end.highV].forEach(v => {
+          addLine(faceGroup, [at(0, 0, v), at(setback, 0, v)], GREY, { dash: 2.5 });
+          addLine(faceGroup, [at(faceTip.a, faceTip.w, v), at(setback, 0, v)], GREY, { dash: 2.5 });
+        });
+        addLine(faceGroup, [at(setback, 0, end.lowV), at(setback, 0, end.highV)], GREY, { dash: 2.5 });
+        addLabel(faceLabels, `${arrow}: ${trim(end.bendAngleDegrees, 1)}° bend · corner ${len(setback)} past the bend line`,
+          at(setback, 0, end.lowV - 3 * unit), 'muted', [-side, -1]);
+      }
+
+      // ---- what each slot is measured from (red), its outlines and its dimensions
+      function buildSlots(data) {
+        clear(slotGroup, slotLabels);
+        if (!face) return;
+        const slots = data?.slots ?? [];
+        const hover = data?.slotHover ?? null;
+        const measures = [...slots.map(slot => slot.measure), hover?.measure, data?.slotCardMeasure].filter(Boolean);
+        isoSide = (data?.slotCardMeasure ?? measures[0])?.alongEnd === 'end' ? 1 : -1;
+
+        // Along the bar: the bend corner (virtual sharp) or bar end each slot is measured from, labelled above the face
+        // from that line inward.
+        new Set(measures.map(m => m.alongEnd).filter(Boolean)).forEach(which => {
+          const end = which === 'end' ? face.end : face.start;
+          if (!end) return;
+          const top = end.highV + 5 * unit;
+          addLine(slotGroup, [point(end.cornerU, end.lowV - 5 * unit), point(end.cornerU, top)], RED);
+          addLabel(slotLabels, end.bendAngleDegrees != null ? 'measured from: bend corner (virtual sharp)' : 'measured from: bar end',
+            point(end.cornerU, top), 'datum', [which === 'end' ? -1 : 1, 1]);
+        });
+
+        // Across: the centre line (dashed; red when slots are measured from it) or a long edge, labelled inside the face
+        // at the end away from the one slots are measured from.
+        const from = (face.start?.cornerU ?? -face.halfLengthMm) - 4 * unit;
+        const to = (face.end?.cornerU ?? face.halfLengthMm) + 4 * unit;
+        const across = new Map(measures.filter(m => m.acrossFrom && m.acrossDatumV != null).map(m => [m.acrossFrom, m.acrossDatumV]));
+        if (face.centreLineV != null && !across.has('CentreLine')) {
+          addLine(slotGroup, [point(from, face.centreLineV), point(to, face.centreLineV)], GREY, { dash: 6, opacity: 0.8 });
+        }
+        const labelEnd = -isoSide; // −1 start, +1 end
+        across.forEach((v, which) => {
+          addLine(slotGroup, [point(from, v), point(to, v)], RED, which === 'CentreLine' ? { dash: 6 } : {});
+          addLabel(slotLabels, `measured from: ${acrossName(which)}`, point(labelEnd > 0 ? to : from, v), 'datum',
+            [-labelEnd, which === 'UpperEdge' ? -1 : 1]);
+        });
+
+        slots.forEach(slot => addSlot(slot, slot.warning ? WARN : slot.selected ? AMBER : CYAN,
+          'dim' + (slot.warning ? ' warn' : slot.selected ? ' selected' : '')));
+        if (hover) addSlot(hover, GREEN, 'dim hover');
+      }
+
+      function addSlot(slot, colour, kind) {
+        // Every cut-out as a hole: the first (seed, sketched and cut) solid, its pattern copies dashed.
+        (slot.outlines ?? []).forEach((flat, index) => {
+          const points = toPoints(flat);
+          if (points.length < 3) return;
+          const hole = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(points.map(p => new THREE.Vector2(p.x, p.y)))),
+            new THREE.MeshBasicMaterial({ color: 0x0d1828, side: THREE.DoubleSide, depthTest: false }));
+          hole.renderOrder = 5;
+          slotGroup.add(hole);
+          addLine(slotGroup, [...points, points[0]], colour, index === 0 ? {} : { dash: 2.2, opacity: 0.85 });
+        });
+
+        const m = slot.measure;
+        if (!m) return;
+        const mark = 1.6 * unit, gap = 6 * unit, over = 2 * unit;
+        addLine(slotGroup, [point(m.seedU - mark, m.seedV), point(m.seedU + mark, m.seedV)], colour);
+        addLine(slotGroup, [point(m.seedU, m.seedV - mark), point(m.seedU, m.seedV + mark)], colour);
+        // The sketch's dimensions go on the sides away from the pattern copies (sides: +1 / −1 in u and in v), its
+        // pitch on the other sides.
+        const patternAlong = slot.countAlong > 1 && Math.abs(slot.spacingAlongMm) > 1e-6;
+        const patternAcross = slot.countAcross > 1 && Math.abs(slot.spacingAcrossMm) > 1e-6;
+        const acrossSide = patternAlong && slot.spacingAlongMm > 0 ? -1 : 1;  // u side of the across dimension
+        const alongSide = patternAcross && slot.spacingAcrossMm > 0 ? -1 : 1; // v side of the along dimension
+        addLabel(slotLabels, slot.name === '+' ? 'new' : slot.name,
+          point(m.seedU - acrossSide * m.extentAlongMm / 2, m.seedV + alongSide * m.extentAcrossMm / 2), kind, [-acrossSide, 0]);
+
+        // Along the bar: from the bend corner / bar end to the centre, beside the cut-out.
+        if (m.alongDatumU != null && m.alongMm != null) {
+          const level = m.seedV + alongSide * (m.extentAcrossMm / 2 + gap), reach = level + alongSide * over;
+          addLine(slotGroup, [point(m.seedU, m.seedV), point(m.seedU, reach)], colour, { opacity: 0.55 });
+          const end = m.alongEnd === 'end' ? face.end : face.start;
+          const datumTip = end ? (alongSide > 0 ? end.highV + 5 * unit : end.lowV - 5 * unit) : null; // the red line's end
+          if (datumTip != null && alongSide * (reach - datumTip) > 0) {
+            addLine(slotGroup, [point(m.alongDatumU, datumTip), point(m.alongDatumU, reach)], RED, { opacity: 0.55 });
+          }
+          addDimension(true, m.alongDatumU, m.seedU, level, colour, len(m.alongMm), kind, alongSide);
+        }
+
+        // Across the height: from the centre line / long edge, beside the cut-out (or on the centre line: no distance).
+        if (m.onCentreLine) {
+          addLabel(slotLabels, 'on centre line', point(m.seedU + acrossSide * (m.extentAlongMm / 2 + over), m.seedV), kind, [acrossSide, 0]);
+        } else if (m.acrossDatumV != null && m.acrossMm != null) {
+          const level = m.seedU + acrossSide * (m.extentAlongMm / 2 + gap);
+          addLine(slotGroup, [point(m.seedU, m.seedV), point(level + acrossSide * over, m.seedV)], colour, { opacity: 0.55 });
+          addDimension(false, m.acrossDatumV, m.seedV, level, colour, len(m.acrossMm), kind, acrossSide);
+        }
+
+        // Pattern pitch, from the seed to the next copy (the Linear Pattern's spacing; its sign is the way they go).
+        const pitchRank = rankOf(kind) + 0.5;
+        if (patternAlong) {
+          addDimension(true, m.seedU, m.seedU + slot.spacingAlongMm, m.seedV - alongSide * (m.extentAcrossMm / 2 + gap), GREY,
+            `${len(Math.abs(slot.spacingAlongMm))} pitch ×${slot.countAlong}`, 'dim pitch', -alongSide, pitchRank);
+        }
+        if (patternAcross) {
+          addDimension(false, m.seedV, m.seedV + slot.spacingAcrossMm, m.seedU - acrossSide * (m.extentAlongMm / 2 + gap), GREY,
+            `${len(Math.abs(slot.spacingAcrossMm))} pitch ×${slot.countAcross}`, 'dim pitch', -acrossSide, pitchRank);
+        }
+      }
+
+      function describe(data) {
+        if (!face) {
+          info.textContent = 'Drag to rotate, right-drag to pan, wheel to zoom.';
+          return;
+        }
+        const slots = data?.slots ?? [];
+        const slot = data?.slotHover ?? slots.find(item => item.selected) ?? slots[0];
+        const lead = 'Red = what the SOLIDWORKS sketch measures from; the numbers are its dimensions. ';
+        info.textContent = lead + (slot
+          ? `${slot.name === '+' ? 'A click would add a slot' : slot.name}: ${positionText(slot.measure)}. Change what it is measured from, or type exact distances, under Position measured from (Slots card).`
+          : 'Place a slot (click the face, or type its distances in the Slots card) to see its dimensions.');
+      }
+
+      function update(data) {
+        const settings = data?.settings;
+        const faceInfo = data?.slotFaceInfo ?? null;
+        let changed = false;
+        const nextFaceKey = JSON.stringify([faceInfo, faceTurn, settings?.thicknessMm, settings?.material, units]);
+        if (nextFaceKey !== faceKey) {
+          faceKey = nextFaceKey;
+          slotKey = null;
+          buildFace(faceInfo, settings);
+          empty.hidden = !!faceInfo;
+          fitted = false;
+          changed = true;
+        }
+        const nextSlotKey = JSON.stringify([data?.slots, data?.slotHover, data?.slotCardMeasure, units]);
+        if (nextSlotKey !== slotKey) {
+          slotKey = nextSlotKey;
+          buildSlots(data);
+          describe(data);
+          changed = true;
+        }
+        if (!fitted && face && host.clientWidth > 0) {
+          fitted = true;
+          setView(view);
+        } else if (changed) {
+          render();
+        }
       }
 
       resize();

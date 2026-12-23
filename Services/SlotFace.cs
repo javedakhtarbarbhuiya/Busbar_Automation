@@ -1,0 +1,884 @@
+using System.Runtime.InteropServices;
+using SolidWorks.Interop.sldworks;
+using SolidWorks.Interop.swconst;
+
+namespace BusbarCursorTrackingSample.Services;
+
+/// <summary>What "Cut slots" did: the ids of the slots that were cut, and what to tell the user.</summary>
+internal sealed record SlotCutResult(IReadOnlyCollection<int> CutIds, string Message);
+
+/// <summary>
+/// The flat busbar face that slots are placed on, chosen by selecting it in SOLIDWORKS. "Model" space is
+/// the active document (the assembly in an assembly); "part" space is the face's own part. Positions on
+/// the face are (u, v) in mm from <see cref="Origin"/>, the middle of the face: u along the bar, v across
+/// its height.
+/// </summary>
+internal sealed class SlotFace
+{
+    private readonly MathUtility _math;
+    private readonly MathTransform? _toModel; // component → assembly; null in a part
+    private readonly MathTransform? _toPart;
+    private readonly Vec3 _partNormal;
+
+    private SlotFace(MathUtility math, Face2 face, Component2? component, string documentKey, string name,
+        MathTransform? toModel, Vec3 partNormal, Vec3 origin, Vec3 along, Vec3 height, Vec3 normal, (Vec3 A, Vec3 B)[] edges)
+    {
+        _math = math;
+        Face = face;
+        Component = component;
+        DocumentKey = documentKey;
+        Name = name;
+        _toModel = toModel;
+        _toPart = toModel?.Inverse() as MathTransform;
+        _partNormal = partNormal;
+        Origin = origin;
+        Along = along;
+        Height = height;
+        Normal = normal;
+        Edges = edges;
+    }
+
+    public Face2 Face { get; }
+    public Component2? Component { get; }
+    public string DocumentKey { get; }
+    public string Name { get; }
+
+    /// <summary>Middle of the face (model space).</summary>
+    public Vec3 Origin { get; }
+
+    /// <summary>Unit direction along the bar (in the face).</summary>
+    public Vec3 Along { get; }
+
+    /// <summary>Unit direction across the bar height (in the face).</summary>
+    public Vec3 Height { get; }
+
+    /// <summary>Outward face normal (model space).</summary>
+    public Vec3 Normal { get; }
+
+    /// <summary>The face's edges as straight lines (model space), for the overlay.</summary>
+    public (Vec3 A, Vec3 B)[] Edges { get; }
+
+    /// <summary>Half the face's extent along the bar (mm), for the ALONG arrow.</summary>
+    public double HalfLengthMm { get; private init; }
+
+    /// <summary>Half the face's extent across the bar height (mm), for the ACROSS arrow.</summary>
+    public double HalfHeightMm { get; private init; }
+
+    /// <summary>What slot positions on the face are measured from (its ends, with their bends, long edges and centre line).</summary>
+    public FaceReferences References { get; private set; } = FaceReferences.None;
+
+    /// <summary>The face, its references and its outline for the dashboard's slot view.</summary>
+    public SlotFaceInfo? Info { get; private set; }
+
+    public Vec3 ToModel(double uMm, double vMm) => Origin + Along * (uMm / 1000d) + Height * (vMm / 1000d);
+
+    public (double U, double V) ToFace(Vec3 model)
+    {
+        var offset = model - Origin;
+        return (offset.Dot(Along) * 1000d, offset.Dot(Height) * 1000d);
+    }
+
+    /// <summary>
+    /// Reads the selected flat face. The "along" direction is the drawing plane's direction lying in the face
+    /// when the face stands on the drawing plane (a busbar built from the route), otherwise the face's
+    /// longest straight edge. Which way it points is chosen so that ACROSS (along × normal) points up the SOLIDWORKS
+    /// screen as the face is picked (<paramref name="modelToView"/>: view pixels, y down): the upper edge is then the
+    /// long edge that looks higher. The face of <paramref name="keep"/> picked again keeps its directions instead,
+    /// so the slots on it stay where they are.
+    /// </summary>
+    public static SlotFace? FromSelection(ModelDoc2 model, MathUtility math, string documentKey, Vec3? routePlaneNormal,
+        Func<Vec3, Vec3>? modelToView, SlotFace? keep, out string error)
+    {
+        error = "";
+        var selection = (SelectionMgr)model.SelectionManager;
+        var count = selection.GetSelectedObjectCount2(-1);
+        Face2? face = null;
+        Component2? component = null;
+        for (var i = count; i >= 1 && face is null; i--)
+        {
+            if (selection.GetSelectedObject6(i, -1) is Face2 selected)
+            {
+                face = selected;
+                component = selection.GetSelectedObjectsComponent4(i, -1) as Component2;
+            }
+        }
+
+        if (face is null)
+        {
+            error = count == 0
+                ? "Select a flat face of the busbar in SOLIDWORKS first."
+                : "The selection is not a face. Select a flat face of the busbar.";
+            return null;
+        }
+
+        if (face.GetSurface() is not Surface surface || !surface.IsPlane()
+            || ComValues.ToVec3(face.Normal) is not Vec3 rawNormal || rawNormal.Length < 1e-9)
+        {
+            error = "The selected face is not flat. Select a flat face of the busbar.";
+            return null;
+        }
+
+        var toModel = component?.Transform2 as MathTransform;
+        Vec3 PartToModel(Vec3 p) => TransformPoint(math, toModel, p);
+
+        var partNormal = rawNormal.Normalized();
+        var normal = TransformVector(math, toModel, partNormal).Normalized();
+
+        var edges = new List<(Vec3, Vec3)>();
+        foreach (var edge in ((face.GetEdges() as object[]) ?? []).OfType<Edge>())
+        {
+            if (edge.GetStartVertex() is Vertex start && edge.GetEndVertex() is Vertex end
+                && ComValues.ToVec3(start.GetPoint()) is Vec3 a && ComValues.ToVec3(end.GetPoint()) is Vec3 b)
+            {
+                edges.Add((PartToModel(a), PartToModel(b)));
+            }
+        }
+
+        // Along the bar.
+        Vec3? along = null;
+        if (routePlaneNormal is Vec3 planeNormal && Math.Abs(normal.Dot(planeNormal.Normalized())) < 0.1)
+        {
+            along = normal.Cross(planeNormal).Normalized();
+        }
+        else
+        {
+            var longest = 0d;
+            foreach (var (a, b) in edges)
+            {
+                var direction = b - a;
+                direction = direction - normal * direction.Dot(normal);
+                if (direction.Length > longest)
+                {
+                    longest = direction.Length;
+                    along = direction.Normalized();
+                }
+            }
+        }
+
+        if (along is not Vec3 alongDirection)
+        {
+            var helper = Math.Abs(normal.X) < 0.9 ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
+            alongDirection = helper.Cross(normal).Normalized();
+        }
+
+        var height = alongDirection.Cross(normal).Normalized();
+
+        // Middle of the face: centre of the edge points' extent in (along, height).
+        var anchor = edges.Count > 0 ? edges[0].Item1 : PartToModel(new Vec3(0, 0, 0));
+        double uMin = 0, uMax = 0, vMin = 0, vMax = 0;
+        foreach (var point in edges.SelectMany(e => new[] { e.Item1, e.Item2 }))
+        {
+            var u = (point - anchor).Dot(alongDirection);
+            var v = (point - anchor).Dot(height);
+            uMin = Math.Min(uMin, u); uMax = Math.Max(uMax, u);
+            vMin = Math.Min(vMin, v); vMax = Math.Max(vMax, v);
+        }
+
+        var origin = anchor + alongDirection * ((uMin + uMax) / 2) + height * ((vMin + vMax) / 2);
+
+        // ACROSS up the screen (ALONG reversed with it), or as before on the same face picked again. Reversing both
+        // leaves the middle and the extents as they are.
+        var reverse = keep is { } kept && (kept.Origin - origin).Length < 1e-6 && kept.Normal.Dot(normal) > 0.9999
+            ? kept.Height.Dot(height) < 0
+            : modelToView is not null && modelToView(origin).Y < modelToView(origin + height * 0.01).Y; // view y runs down
+        if (reverse)
+        {
+            alongDirection = -alongDirection;
+            height = -height;
+        }
+
+        var name = component is null ? "selected face" : $"face of {component.Name2}";
+        var slotFace = new SlotFace(math, face, component, documentKey, name, toModel, partNormal, origin,
+            alongDirection, height, normal, edges.ToArray())
+        {
+            HalfLengthMm = (uMax - uMin) * 500d,
+            HalfHeightMm = (vMax - vMin) * 500d,
+        };
+
+        // The same references the slot sketch will use (read again there, from the part's own face).
+        slotFace.References = FaceReferences.Of(face, slotFace.FaceOfPart);
+        slotFace.Info = slotFace.Describe(FaceReferences.Outline(face, slotFace.FaceOfPart));
+        return slotFace;
+    }
+
+    /// <summary>
+    /// Notes which way the ALONG and ACROSS arrows point on the SOLIDWORKS screen now, so the dashboard's slot view
+    /// shows the face turned the same way. <paramref name="modelToView"/> gives view pixels (y down).
+    /// </summary>
+    public void NoteScreenDirections(Func<Vec3, Vec3> modelToView)
+    {
+        if (Info is not { } info)
+        {
+            return;
+        }
+
+        var origin = modelToView(Origin);
+        double[]? Direction(double uMm, double vMm)
+        {
+            var tip = modelToView(ToModel(uMm, vMm));
+            var (x, y) = (tip.X - origin.X, origin.Y - tip.Y); // screen y up
+            var length = Math.Sqrt(x * x + y * y);
+            return length < 1e-6 ? null : [Math.Round(x / length, 3), Math.Round(y / length, 3)];
+        }
+
+        Info = info with { ScreenAlong = Direction(10, 0), ScreenAcross = Direction(0, 10) };
+    }
+
+    /// <summary>The face for the dashboard: its outline and holes, ends (with their bends), long edges and centre line.</summary>
+    private SlotFaceInfo Describe(SlotFaceLoop[] loops)
+    {
+        static SlotFaceEnd? End(FaceEnd? end) => end is null
+            ? null
+            : new SlotFaceEnd(end.U, end.LowV, end.HighV, end.CornerU, end.Bend?.AngleDegrees, end.Bend?.RadiusMm,
+                end.Bend?.SetbackMm, end.Bend?.TowardNormal ?? false);
+
+        return new SlotFaceInfo(Name, HalfLengthMm, HalfHeightMm, loops, End(References.Start), End(References.End),
+            References.Lower?.V, References.Upper?.V, References.CentreLineV);
+    }
+
+    /// <summary>True when the face point (u, v) lies on the face (not off its edges or in an existing hole).</summary>
+    public bool Contains(double uMm, double vMm)
+    {
+        var part = ToPart(uMm, vMm);
+        return ComValues.ToVec3(Face.GetClosestPointOn(part.X, part.Y, part.Z)) is Vec3 closest
+               && (closest - part).Length < 1e-5;
+    }
+
+    /// <summary>Why the slot (with its pattern) will not come out cleanly (null when it fits).</summary>
+    public string? Check(FaceSlot slot)
+    {
+        var (along, across) = SlotGeometry.Extent(slot);
+        if (slot.CountAlong > 1 && Math.Abs(slot.SpacingAlongMm) < along - 1e-6)
+        {
+            return "the copies along the bar overlap (increase the spacing along)";
+        }
+
+        if (slot.CountAcross > 1 && Math.Abs(slot.SpacingAcrossMm) < across - 1e-6)
+        {
+            return "the rows across the height overlap (increase the spacing across)";
+        }
+
+        try
+        {
+            // Every instance of a small pattern, the four corner instances of a large one (each point asks SOLIDWORKS).
+            var outlines = SlotGeometry.FaceOutlines(slot, 6);
+            var columns = Math.Max(1, slot.CountAlong);
+            var toCheck = outlines.Length <= 12
+                ? outlines
+                : new[] { 0, columns - 1, outlines.Length - columns, outlines.Length - 1 }.Distinct().Select(i => outlines[i]);
+            return toCheck.SelectMany(outline => outline).All(p => Contains(p.U, p.V))
+                ? null
+                : "it runs off the face (or into a hole)";
+        }
+        catch (COMException)
+        {
+            return null; // cannot check (the face changed); the cut will tell
+        }
+    }
+
+    /// <summary>
+    /// Cuts the slots through the bar. With <paramref name="usePattern"/> each slot is cut once and repeated by a
+    /// SOLIDWORKS Linear Pattern, so count and spacing stay editable; otherwise every cut-out goes into one sketch
+    /// and one cut. Every sketch is fully defined (size, direction, and position from the references each slot
+    /// chose: the bend corner or bar end, and the centre line or a long edge; <see cref="SlotSketch"/>). In an
+    /// assembly the cut is made in the busbar part, which is saved; the assembly is then rebuilt.
+    /// </summary>
+    public SlotCutResult Cut(ISldWorks application, ModelDoc2 active, IReadOnlyList<FaceSlot> slots, double thicknessMm,
+        bool usePattern)
+    {
+        if (slots.Count == 0)
+        {
+            return new SlotCutResult([], "Place at least one slot first.");
+        }
+
+        var part = active;
+        var assemblyTitle = active.GetTitle();
+        var closeAfter = false;
+        if (Component is Component2 component)
+        {
+            if (component.GetSuppression2() is (int)swComponentSuppressionState_e.swComponentLightweight
+                or (int)swComponentSuppressionState_e.swComponentFullyLightweight)
+            {
+                component.SetSuppression2((int)swComponentSuppressionState_e.swComponentFullyResolved);
+            }
+
+            if (component.GetModelDoc2() is not ModelDoc2 componentDoc)
+            {
+                return new SlotCutResult([], $"Could not open the part of {component.Name2}. Resolve the component and try again.");
+            }
+
+            part = componentDoc;
+            closeAfter = !part.Visible; // opened only for the cut: closed again afterwards
+            int errors = 0, warnings = 0;
+            var path = part.GetPathName();
+            if (!string.IsNullOrEmpty(path))
+            {
+                application.OpenDoc6(path, (int)swDocumentTypes_e.swDocPART, (int)swOpenDocOptions_e.swOpenDocOptions_Silent,
+                    "", ref errors, ref warnings);
+            }
+
+            application.ActivateDoc3(part.GetTitle(), false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref errors);
+        }
+
+        var partTitle = part.GetTitle();
+        try
+        {
+            var result = CutInPart(application, part, slots, thicknessMm, usePattern);
+            if (result.CutIds.Count > 0 && Component is not null && !string.IsNullOrEmpty(part.GetPathName()))
+            {
+                int errors = 0, warnings = 0;
+                var file = Path.GetFileName(part.GetPathName());
+                result = result with
+                {
+                    Message = result.Message + (part.Save3((int)swSaveAsOptions_e.swSaveAsOptions_Silent, ref errors, ref warnings)
+                        ? $" Saved {file}."
+                        : $" Could not save {file} (error {errors}): save it in SOLIDWORKS."),
+                };
+            }
+
+            return result;
+        }
+        finally
+        {
+            if (Component is not null)
+            {
+                if (closeAfter)
+                {
+                    application.CloseDoc(partTitle); // stays loaded in the assembly
+                }
+
+                var errors = 0;
+                application.ActivateDoc3(assemblyTitle, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref errors);
+                active.EditRebuild3();
+                active.GraphicsRedraw2();
+            }
+        }
+    }
+
+    private SlotCutResult CutInPart(ISldWorks application, ModelDoc2 part, IReadOnlyList<FaceSlot> slots, double thicknessMm,
+        bool usePattern)
+    {
+        if (part.SketchManager.ActiveSketch is not null)
+        {
+            return new SlotCutResult([], "Exit the active sketch in SOLIDWORKS, then try again.");
+        }
+
+        try
+        {
+            return SketchConstraints.Quietly(application,
+                () => usePattern ? CutPatterned(part, slots, thicknessMm) : CutCombined(part, slots, thicknessMm));
+        }
+        finally
+        {
+            part.SketchManager.AddToDB = false;
+            part.ClearSelection2(true);
+            part.GraphicsRedraw2();
+        }
+    }
+
+    /// <summary>Every cut-out of every slot in one fully defined sketch and one cut.</summary>
+    private SlotCutResult CutCombined(ModelDoc2 part, IReadOnlyList<FaceSlot> slots, double thicknessMm)
+    {
+        var shapes = slots.SelectMany(slot => SlotGeometry.Instances(slot).Select(centre => (slot, centre.U, centre.V))).ToArray();
+        var name = FreeName(part, n => n == 1 ? "Busbar slots" : $"Busbar slots {n}");
+        if (SketchAndCut(part, shapes, name, thicknessMm, out var error, out var definition) is null)
+        {
+            return new SlotCutResult([], error);
+        }
+
+        return new SlotCutResult(slots.Select(slot => slot.Id).ToArray(),
+            $"Cut {shapes.Length} cut-out(s) through the busbar in one feature ({name}). "
+            + (definition is null
+                ? "Its sketch is fully defined: edit a cut-out's size, or its distances from the references shown in the dashboard's slot view, there."
+                : $"\"{name} sketch\" is {definition}: check it in SOLIDWORKS."));
+    }
+
+    /// <summary>
+    /// Per slot: the seed cut-out (a fully defined sketch, cut through the bar), then a Linear Pattern of that cut
+    /// for the copies. A slot whose pattern cannot be made gets its copies from a plain sketch instead.
+    /// </summary>
+    private SlotCutResult CutPatterned(ModelDoc2 part, IReadOnlyList<FaceSlot> slots, double thicknessMm)
+    {
+        var cutIds = new List<int>();
+        var features = new List<string>();
+        var notes = new List<string>();
+        var allDefined = true;
+        var cutOuts = 0;
+        var patterns = 0;
+        for (var index = 0; index < slots.Count; index++)
+        {
+            var slot = slots[index];
+            var label = $"S{index + 1}";
+            var instances = SlotGeometry.Instances(slot);
+            var seed = instances[0];
+            var name = FreeName(part, n => $"Busbar slot {n}");
+            if (SketchAndCut(part, [(slot, seed.U, seed.V)], name, thicknessMm, out var error, out var definition) is not Feature cut)
+            {
+                notes.Add($"{label}: {error}");
+                continue;
+            }
+
+            if (definition is not null)
+            {
+                allDefined = false;
+                notes.Add($"{label}: \"{name} sketch\" is {definition}, check it in SOLIDWORKS.");
+            }
+
+            cutIds.Add(slot.Id);
+            features.Add(name);
+            cutOuts++;
+            if (instances.Length == 1)
+            {
+                continue;
+            }
+
+            if (PatternCut(part, cut, slot, seed, out var patternNote) is Feature pattern)
+            {
+                TryRename(pattern, $"{name} pattern");
+                patterns++;
+                cutOuts += instances.Length - 1;
+                if (patternNote is not null)
+                {
+                    notes.Add($"{label}: {patternNote}.");
+                }
+
+                continue;
+            }
+
+            // No pattern: the copies still get cut, from a plain sketch.
+            var reason = patternNote ?? "the linear pattern failed";
+            var copies = instances.Skip(1).Select(centre => (slot, centre.U, centre.V)).ToArray();
+            if (SketchAndCut(part, copies, $"{name} copies", thicknessMm, out var copiesError, out var copiesDefinition) is not null)
+            {
+                cutOuts += copies.Length;
+                notes.Add($"{label}: {reason}, so its copies were cut as \"{name} copies\" (not a pattern).");
+                if (copiesDefinition is not null)
+                {
+                    allDefined = false;
+                    notes.Add($"{label}: \"{name} copies sketch\" is {copiesDefinition}, check it in SOLIDWORKS.");
+                }
+            }
+            else
+            {
+                notes.Add($"{label}: {reason}, and its copies could not be cut ({copiesError}).");
+            }
+        }
+
+        var patternEdit = patterns > 0 ? ", and the count or spacing in its pattern." : ".";
+        var message = cutIds.Count == 0
+            ? "Nothing was cut."
+            : $"Cut {cutOuts} cut-out(s): {string.Join(", ", features)}"
+              + (patterns > 0 ? $", {patterns} with a linear pattern. " : ". ")
+              + (allDefined
+                  ? "Every sketch is fully defined: change a cut-out's size, or its distances from the references shown in the dashboard's slot view, in its sketch"
+                  : "To change one later, edit the dimensions in its sketch")
+              + patternEdit;
+        if (notes.Count > 0)
+        {
+            message += " " + string.Join(" ", notes);
+        }
+
+        return new SlotCutResult(cutIds, message);
+    }
+
+    /// <summary>
+    /// Sketches the cut-outs (centres in face mm) on the face, fully defines the sketch (<see cref="SlotSketch"/>)
+    /// and cuts them through the bar: Up To Next (through the bar thickness and no further), falling back to a
+    /// blind cut of the bar thickness. Returns the cut, or null with the reason. <paramref name="definition"/> is
+    /// null when SOLIDWORKS reports the sketch fully defined, otherwise what it is ("under defined" …).
+    /// </summary>
+    private Feature? SketchAndCut(ModelDoc2 part, IReadOnlyList<(FaceSlot Slot, double U, double V)> shapes, string name,
+        double thicknessMm, out string error, out string? definition)
+    {
+        error = "";
+        definition = null;
+        if (FindPartFace(part, ToPart(shapes[0].U, shapes[0].V)) is not Face2 face)
+        {
+            error = "Could not find the face in its part any more. Select it again and press Use selected face.";
+            return null;
+        }
+
+        part.ClearSelection2(true);
+        if (!((Entity)face).Select4(false, null))
+        {
+            error = "Could not select the face for the slot sketch.";
+            return null;
+        }
+
+        var sketchManager = part.SketchManager;
+        sketchManager.InsertSketch(true);
+        if (sketchManager.ActiveSketch is not Sketch sketch)
+        {
+            part.ClearSelection2(true);
+            error = "Could not open a sketch on the face.";
+            return null;
+        }
+
+        var toSketch = sketch.ModelToSketchTransform;
+        var slotSketch = new SlotSketch(part, sketch,
+            (u, v) => TransformPoint(_math, toSketch, ToPart(u, v)) with { Z = 0 },
+            ToPart, FaceOfPart);
+        int drawn;
+        try
+        {
+            drawn = slotSketch.Draw(shapes);
+            if (drawn > 0)
+            {
+                definition = slotSketch.FullyDefine(face);
+            }
+        }
+        catch (Exception exception) when (exception is COMException or InvalidCastException)
+        {
+            // What is drawn is at its exact size and position: it is cut without the missing relations or dimensions.
+            drawn = slotSketch.Count;
+            definition = "not fully defined (SOLIDWORKS refused a relation or dimension)";
+        }
+
+        sketchManager.InsertSketch(true); // close the sketch
+        part.ClearSelection2(true);
+        var sketchFeature = (Feature)sketch;
+        if (drawn == 0)
+        {
+            DeleteFeature(part, sketchFeature);
+            error = "SOLIDWORKS rejected the slot shapes; nothing was cut.";
+            return null;
+        }
+
+        TryRename(sketchFeature, $"{name} sketch");
+        if (CutThrough(part, sketchFeature, thicknessMm) is not Feature cut)
+        {
+            error = $"SOLIDWORKS could not cut the slots. The sketch was kept (\"{name} sketch\") so you can cut it by hand.";
+            return null;
+        }
+
+        TryRename(cut, name);
+        return cut;
+    }
+
+    /// <summary>Cut-Extrude of the sketch through the bar: Up To Next, else blind by the bar thickness (either direction).</summary>
+    private static Feature? CutThrough(ModelDoc2 part, Feature sketchFeature, double thicknessMm)
+    {
+        // Dir reverses the cut direction if SOLIDWORKS picks the side away from the material.
+        var depth = (thicknessMm + 0.02) / 1000d;
+        (int EndCondition, bool Reverse)[] attempts =
+        [
+            ((int)swEndConditions_e.swEndCondUpToNext, false),
+            ((int)swEndConditions_e.swEndCondUpToNext, true),
+            ((int)swEndConditions_e.swEndCondBlind, false),
+            ((int)swEndConditions_e.swEndCondBlind, true),
+        ];
+        foreach (var (endCondition, reverse) in attempts)
+        {
+            part.ClearSelection2(true);
+            sketchFeature.Select2(false, 0);
+            if (part.FeatureManager.FeatureCut4(
+                    true, false, reverse,
+                    endCondition, (int)swEndConditions_e.swEndCondBlind,
+                    depth, 0,
+                    false, false, false, false, 0, 0,
+                    false, false, false, false,
+                    false,          // NormalCut
+                    false, true,    // no feature scope: the body the cut reaches
+                    false, false, false,
+                    (int)swStartConditions_e.swStartSketchPlane, 0, false, false) is Feature cut)
+            {
+                part.ClearSelection2(true);
+                return cut;
+            }
+        }
+
+        part.ClearSelection2(true);
+        return null;
+    }
+
+    /// <summary>
+    /// Repeats the seed cut with a Linear Pattern along the bar and / or across its height. Each direction is a
+    /// straight edge of the bar parallel to it; if the first copy lands on the wrong side of the seed (its hole is
+    /// missing where the spacing puts it) that direction is reversed. Returns the pattern, or null with the reason.
+    /// </summary>
+    private Feature? PatternCut(ModelDoc2 part, Feature seedCut, FaceSlot slot, (double U, double V) seed, out string? note)
+    {
+        note = null;
+        var directions = new List<(Vec3 Direction, int Count, double SpacingMm, double StepU, double StepV, string Name)>();
+        if (slot.CountAlong > 1 && Math.Abs(slot.SpacingAlongMm) > 1e-6)
+        {
+            directions.Add((PartVector(Along), slot.CountAlong, slot.SpacingAlongMm, slot.SpacingAlongMm, 0, "along the bar"));
+        }
+
+        if (slot.CountAcross > 1 && Math.Abs(slot.SpacingAcrossMm) > 1e-6)
+        {
+            directions.Add((PartVector(Height), slot.CountAcross, slot.SpacingAcrossMm, 0, slot.SpacingAcrossMm, "across the height"));
+        }
+
+        if (directions.Count == 0)
+        {
+            note = "its pattern spacing is zero";
+            return null;
+        }
+
+        foreach (var direction in directions)
+        {
+            if (FindDirectionEdge(part, direction.Direction) is null)
+            {
+                note = $"no straight edge of the bar runs {direction.Name} to give the pattern its direction";
+                return null;
+            }
+        }
+
+        Feature? Create(bool flip1, bool flip2)
+        {
+            part.ClearSelection2(true);
+            var selectionManager = (SelectionMgr)part.SelectionManager;
+            for (var i = 0; i < directions.Count; i++)
+            {
+                // Found again each time: edges change when the model rebuilds.
+                var data = selectionManager.CreateSelectData();
+                data.Mark = i + 1; // direction 1 / direction 2
+                if (FindDirectionEdge(part, directions[i].Direction) is not Edge edge || !((Entity)edge).Select4(true, data))
+                {
+                    part.ClearSelection2(true);
+                    return null;
+                }
+            }
+
+            if (!seedCut.Select2(true, 4)) // the feature to pattern
+            {
+                part.ClearSelection2(true);
+                return null;
+            }
+
+            var first = directions[0];
+            var second = directions.Count > 1 ? directions[1] : first;
+            var pattern = part.FeatureManager.FeatureLinearPattern5(
+                first.Count, Math.Abs(first.SpacingMm) / 1000d,
+                directions.Count > 1 ? second.Count : 1, Math.Abs(second.SpacingMm) / 1000d,
+                flip1, flip2, "NULL", "NULL",
+                false, false,                    // solve every instance; no varying sketch
+                false, false, false, false,      // spacing and instances (not up to a reference)
+                false, false, false, false, 0, 0,
+                false, false) as Feature;
+            part.ClearSelection2(true);
+            return pattern;
+        }
+
+        // SOLIDWORKS may refuse copies that run off the bar the wrong way: then try the other directions.
+        var tries = directions.Count == 1
+            ? new[] { (false, false), (true, false) }
+            : new[] { (false, false), (true, false), (false, true), (true, true) };
+        Feature? created = null;
+        var used = (First: false, Second: false);
+        foreach (var (flip1, flip2) in tries)
+        {
+            if (Create(flip1, flip2) is Feature attempt)
+            {
+                created = attempt;
+                used = (flip1, flip2);
+                break;
+            }
+        }
+
+        if (created is not Feature result)
+        {
+            note = "SOLIDWORKS could not create the linear pattern";
+            return null;
+        }
+
+        bool Wrong(int i) => i < directions.Count && PointsWrongWay(part, seed, directions[i].StepU, directions[i].StepV);
+        var wrong1 = Wrong(0);
+        var wrong2 = Wrong(1);
+        if (!wrong1 && !wrong2)
+        {
+            return result;
+        }
+
+        if (!ReverseDirections(part, result, wrong1, wrong2) && DeleteFeature(part, result))
+        {
+            if (Create(used.First ^ wrong1, used.Second ^ wrong2) is not Feature rebuilt)
+            {
+                note = "SOLIDWORKS could not create the linear pattern";
+                return null;
+            }
+
+            result = rebuilt;
+        }
+
+        if (Wrong(0) || Wrong(1))
+        {
+            note = "its pattern may run the wrong way: check the pattern direction in SOLIDWORKS";
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// True when the pattern's first copy in a direction went to the opposite side of the seed: material where
+    /// the spacing puts it, a hole on the mirrored side.
+    /// </summary>
+    private bool PointsWrongWay(ModelDoc2 part, (double U, double V) seed, double stepU, double stepV) =>
+        MaterialAt(part, ToPart(seed.U + stepU, seed.V + stepV)) && !MaterialAt(part, ToPart(seed.U - stepU, seed.V - stepV));
+
+    /// <summary>Flips the pattern's direction(s) in place. False if SOLIDWORKS would not change it.</summary>
+    private static bool ReverseDirections(ModelDoc2 part, Feature pattern, bool first, bool second)
+    {
+        if (pattern.GetDefinition() is not LinearPatternFeatureData data || !data.AccessSelections(part, null))
+        {
+            return false;
+        }
+
+        if (first)
+        {
+            data.D1ReverseDirection = !data.D1ReverseDirection;
+        }
+
+        if (second)
+        {
+            data.D2ReverseDirection = !data.D2ReverseDirection;
+        }
+
+        if (pattern.ModifyDefinition(data, part, null))
+        {
+            return true;
+        }
+
+        data.ReleaseSelectionAccess();
+        return false;
+    }
+
+    private static bool DeleteFeature(ModelDoc2 part, Feature feature)
+    {
+        part.ClearSelection2(true);
+        var deleted = feature.Select2(false, 0) && part.Extension.DeleteSelection2(0);
+        part.ClearSelection2(true);
+        return deleted;
+    }
+
+    /// <summary>The longest straight edge of the part parallel to the direction (part space), or null.</summary>
+    private static Edge? FindDirectionEdge(ModelDoc2 part, Vec3 direction)
+    {
+        Edge? best = null;
+        var bestLength = 0d;
+        foreach (var body in SolidBodies(part))
+        {
+            foreach (var edge in ((body.GetEdges() as object[]) ?? []).OfType<Edge>())
+            {
+                if (edge.GetCurve() is not Curve curve || !curve.IsLine()
+                    || edge.GetStartVertex() is not Vertex start || edge.GetEndVertex() is not Vertex end
+                    || ComValues.ToVec3(start.GetPoint()) is not Vec3 a || ComValues.ToVec3(end.GetPoint()) is not Vec3 b)
+                {
+                    continue;
+                }
+
+                var span = b - a;
+                if (span.Length > bestLength && Math.Abs(span.Normalized().Dot(direction)) > 0.9999)
+                {
+                    best = edge;
+                    bestLength = span.Length;
+                }
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>The part's flat face in the selected face's plane nearest the point (part space), or null.</summary>
+    private Face2? FindPartFace(ModelDoc2 part, Vec3 point)
+    {
+        Face2? best = null;
+        var bestDistance = double.MaxValue;
+        foreach (var (face, closest) in CoplanarFaces(part, point))
+        {
+            var distance = (closest - point).Length;
+            if (distance < bestDistance)
+            {
+                best = face;
+                bestDistance = distance;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>True when the point (part space, in the face's plane) is on material, not in a hole or off the face.</summary>
+    private bool MaterialAt(ModelDoc2 part, Vec3 point) => CoplanarFaces(part, point).Any(face => (face.Closest - point).Length < 1e-6);
+
+    /// <summary>The part's flat faces lying in the selected face's plane (the point is on that plane), with each one's point nearest it.</summary>
+    private IEnumerable<(Face2 Face, Vec3 Closest)> CoplanarFaces(ModelDoc2 part, Vec3 point)
+    {
+        foreach (var face in SolidBodies(part).SelectMany(body => ((body.GetFaces() as object[]) ?? []).OfType<Face2>()))
+        {
+            if (ComValues.ToVec3(face.Normal) is not Vec3 normal || normal.Length < 1e-9
+                || normal.Normalized().Dot(_partNormal) < 0.9999
+                || face.GetSurface() is not Surface surface || !surface.IsPlane())
+            {
+                continue;
+            }
+
+            if (ComValues.ToVec3(face.GetClosestPointOn(point.X, point.Y, point.Z)) is Vec3 closest
+                && Math.Abs((closest - point).Dot(_partNormal)) < 1e-6)
+            {
+                yield return (face, closest);
+            }
+        }
+    }
+
+    private static IEnumerable<Body2> SolidBodies(ModelDoc2 part) => part is PartDoc partDoc
+        ? ((partDoc.GetBodies2((int)swBodyType_e.swSolidBody, false) as object[]) ?? []).OfType<Body2>()
+        : [];
+
+    /// <summary>The first free feature name: "{name}", "{name} sketch" and "{name} pattern" all unused.</summary>
+    private static string FreeName(ModelDoc2 part, Func<int, string> format)
+    {
+        bool Used(string name) => part is PartDoc partDoc && partDoc.FeatureByName(name) is not null;
+        for (var n = 1; n < 1000; n++)
+        {
+            var name = format(n);
+            if (!Used(name) && !Used($"{name} sketch") && !Used($"{name} pattern"))
+            {
+                return name;
+            }
+        }
+
+        return format(1000);
+    }
+
+    private static void TryRename(Feature feature, string name)
+    {
+        try
+        {
+            feature.Name = name;
+        }
+        catch (COMException)
+        {
+            // Keeps the name SOLIDWORKS gave it.
+        }
+    }
+
+    private Vec3 ToPart(double uMm, double vMm) => TransformPoint(_math, _toPart, ToModel(uMm, vMm));
+
+    /// <summary>Face position (u, v in mm) of a point in part space.</summary>
+    private (double U, double V) FaceOfPart(Vec3 partPoint) => ToFace(TransformPoint(_math, _toModel, partPoint));
+
+    private Vec3 PartVector(Vec3 modelVector) => TransformVector(_math, _toPart, modelVector).Normalized();
+
+    private static Vec3 TransformPoint(MathUtility math, MathTransform? transform, Vec3 point)
+    {
+        if (transform is null)
+        {
+            return point;
+        }
+
+        var mathPoint = (MathPoint)math.CreatePoint(point.ToArray());
+        return ComValues.ToVec3(((MathPoint)mathPoint.MultiplyTransform(transform)).ArrayData) ?? point;
+    }
+
+    private static Vec3 TransformVector(MathUtility math, MathTransform? transform, Vec3 vector)
+    {
+        if (transform is null)
+        {
+            return vector;
+        }
+
+        var mathVector = (MathVector)math.CreateVector(vector.ToArray());
+        return ComValues.ToVec3(((MathVector)mathVector.MultiplyTransform(transform)).ArrayData) ?? vector;
+    }
+}

@@ -193,6 +193,14 @@ public sealed class MainForm : Form
             localIncludesLive = route.LocalIncludesLive,
             editMode = route.EditMode,
             planeOffsetMm = route.PlaneOffsetMm,
+            placingSlots = route.PlacingSlots,
+            slots = _routeTracker.DescribeSlots(),
+            slotFace = _routeTracker.SlotFaceName,
+            slotFaceInfo = _routeTracker.SlotFaceInfo,
+            slotHover = _routeTracker.DescribeSlotHover(),
+            slotCardMeasure = _routeTracker.SlotCardMeasure,
+            selectedSlotId = _routeTracker.SelectedSlotId,
+            slotSettingsVersion = _routeTracker.SlotSettingsVersion,
             settings = new
             {
                 angleStep = settings.AngleStepDegrees,
@@ -213,7 +221,19 @@ public sealed class MainForm : Form
                 widthPlacement = busbar.WidthPlacement.ToString(),
                 thicknessSide = busbar.ThicknessSide.ToString(),
                 inAssembly = busbar.InAssembly,
-                material = busbar.Material.ToString()
+                material = busbar.Material.ToString(),
+                slotShape = _routeTracker.SlotDefaults.Shape.ToString(),
+                slotLengthMm = _routeTracker.SlotDefaults.LengthMm,
+                slotWidthMm = _routeTracker.SlotDefaults.WidthMm,
+                slotAlongBar = _routeTracker.SlotDefaults.AlongBar,
+                slotCountAlong = _routeTracker.SlotDefaults.CountAlong,
+                slotSpacingAlongMm = _routeTracker.SlotDefaults.SpacingAlongMm,
+                slotCountAcross = _routeTracker.SlotDefaults.CountAcross,
+                slotSpacingAcrossMm = _routeTracker.SlotDefaults.SpacingAcrossMm,
+                slotCentreOnHeight = _routeTracker.SlotDefaults.CentreOnHeight,
+                slotUsePattern = _routeTracker.SlotDefaults.UsePattern,
+                slotMeasureAlong = _routeTracker.SlotDefaults.MeasureAlong.ToString(),
+                slotMeasureAcross = _routeTracker.SlotDefaults.MeasureAcross.ToString()
             },
             message = cursor.Message,
             routeMessage = route.Message
@@ -340,6 +360,22 @@ public sealed class MainForm : Form
                     root.TryGetProperty("enabled", out var enabled) && enabled.ValueKind == JsonValueKind.True),
             "removeReference" when root.TryGetProperty("id", out var removeElement) && removeElement.TryGetInt32(out var removeId)
                 => () => tracker.RemoveReferenceGroup(removeId),
+            "slotMode" => tracker.ToggleSlotMode,
+            "clearSlots" => tracker.ClearSlots,
+            "applySlotsToAll" => tracker.ApplySlotDefaultsToAll,
+            "useSlotFace" => tracker.UseSelectedSlotFace,
+            "releaseSlotFace" => tracker.ReleaseSlotFace,
+            "cutSlots" => tracker.CutSlots,
+            "removeSlot" when root.TryGetProperty("id", out var removeSlot) && removeSlot.TryGetInt32(out var removeSlotId)
+                => () => tracker.RemoveSlot(removeSlotId),
+            "flipSlot" when root.TryGetProperty("id", out var flipSlot) && flipSlot.TryGetInt32(out var flipSlotId)
+                => () => tracker.FlipSlotDirection(flipSlotId),
+            "selectSlot" when root.TryGetProperty("id", out var selectSlot) && selectSlot.TryGetInt32(out var selectSlotId)
+                => () => tracker.SelectSlot(selectSlotId),
+            "slotPosition" when root.TryGetProperty("id", out var moveSlot) && moveSlot.TryGetInt32(out var moveSlotId)
+                => () => tracker.MoveSlot(moveSlotId, TypedMillimetres(root, "alongMm"), TypedMillimetres(root, "acrossMm")),
+            "addSlotAt" when TypedMillimetres(root, "alongMm") is double addAlongMm
+                => () => tracker.AddSlotAt(addAlongMm, TypedMillimetres(root, "acrossMm")),
             "createSketch" => tracker.CreateSketch,
             "createBusbar" => tracker.CreateBusbar,
             "settings" => () => ApplySettings(root),
@@ -389,6 +425,75 @@ public sealed class MainForm : Form
         {
             busbar.ThicknessSide = thicknessSide;
         }
+
+        var slots = _routeTracker.SlotDefaults;
+        if (root.TryGetProperty("slotShape", out var slotShape) && slotShape.ValueKind == JsonValueKind.String
+            && Enum.TryParse<SlotShape>(slotShape.GetString(), true, out var shape))
+        {
+            slots.Shape = shape;
+        }
+
+        if (TryGetMillimetres(root, "slotLengthMm", 0.5, 1000, out var slotLength))
+        {
+            slots.LengthMm = slotLength;
+        }
+
+        if (TryGetMillimetres(root, "slotWidthMm", 0.5, 500, out var slotWidth))
+        {
+            slots.WidthMm = slotWidth;
+        }
+
+        if (root.TryGetProperty("slotAlongBar", out var slotAlong)
+            && slotAlong.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            slots.AlongBar = slotAlong.GetBoolean();
+        }
+
+        if (root.TryGetProperty("slotCountAlong", out var countAlong) && countAlong.TryGetInt32(out var along) && along is >= 1 and <= 100)
+        {
+            slots.CountAlong = along;
+        }
+
+        if (TryGetMillimetres(root, "slotSpacingAlongMm", -2000, 2000, out var spacingAlong))
+        {
+            slots.SpacingAlongMm = spacingAlong; // negative: against the ALONG arrow
+        }
+
+        if (root.TryGetProperty("slotCountAcross", out var countAcross) && countAcross.TryGetInt32(out var across) && across is >= 1 and <= 20)
+        {
+            slots.CountAcross = across;
+        }
+
+        if (TryGetMillimetres(root, "slotSpacingAcrossMm", -2000, 2000, out var spacingAcross))
+        {
+            slots.SpacingAcrossMm = spacingAcross; // negative: against the ACROSS arrow
+        }
+
+        if (root.TryGetProperty("slotCentreOnHeight", out var centreOnHeight)
+            && centreOnHeight.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            slots.CentreOnHeight = centreOnHeight.GetBoolean();
+        }
+
+        if (root.TryGetProperty("slotUsePattern", out var usePattern)
+            && usePattern.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            slots.UsePattern = usePattern.GetBoolean();
+        }
+
+        if (root.TryGetProperty("slotMeasureAlong", out var measureAlong) && measureAlong.ValueKind == JsonValueKind.String
+            && Enum.TryParse<SlotAlongDatum>(measureAlong.GetString(), true, out var alongDatum) && Enum.IsDefined(alongDatum))
+        {
+            slots.MeasureAlong = alongDatum;
+        }
+
+        if (root.TryGetProperty("slotMeasureAcross", out var measureAcross) && measureAcross.ValueKind == JsonValueKind.String
+            && Enum.TryParse<SlotAcrossDatum>(measureAcross.GetString(), true, out var acrossDatum) && Enum.IsDefined(acrossDatum))
+        {
+            slots.MeasureAcross = acrossDatum;
+        }
+
+        _routeTracker.ApplySlotDefaultsToSelected(); // the card edits the selected slot
 
         var settings = _routeTracker.Settings;
         if (root.TryGetProperty("mouseModes", out var mouseModes)
@@ -458,4 +563,11 @@ public sealed class MainForm : Form
         return root.TryGetProperty(name, out var element) && element.TryGetDouble(out value)
             && value >= min && value <= max;
     }
+
+    /// <summary>A distance typed in the dashboard (mm): null when it is missing, null, not a number or beyond ±10 m.</summary>
+    private static double? TypedMillimetres(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var element) && element.ValueKind == JsonValueKind.Number
+        && element.TryGetDouble(out var value) && Math.Abs(value) <= 10000
+            ? value
+            : null;
 }

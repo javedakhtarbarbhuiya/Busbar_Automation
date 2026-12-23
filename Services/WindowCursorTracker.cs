@@ -23,7 +23,8 @@ public enum RouteKey
     PickReferences,
     ClearReferences,
     TogglePlacing,
-    AddReferences
+    AddReferences,
+    ToggleSlots
 }
 
 public sealed record CursorFrame(
@@ -166,6 +167,7 @@ public sealed class WindowCursorTracker : IDisposable
         [0x6B] = RouteKey.PickReferences,   // Num +
         [0x6D] = RouteKey.ClearReferences,  // Num −
         [0x6A] = RouteKey.TogglePlacing,    // Num *
+        [0x6F] = RouteKey.ToggleSlots,      // Num / (same code with NumLock off; the main / key is VK_OEM_2)
     };
 
     // The same physical keys with NumLock off send navigation codes without the extended flag.

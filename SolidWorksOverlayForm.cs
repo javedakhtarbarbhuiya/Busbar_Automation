@@ -110,7 +110,8 @@ internal sealed class SolidWorksOverlayForm : Form
         // Badge in the corner whenever clicks do NOT place points.
         if (!frame.References.PlacingPoints)
         {
-            var badge = frame.References.PickingReferences ? "REFERENCE MODE - points off (select, Num Enter = ADD, Num + = done)"
+            var badge = frame.PlacingSlots ? "SLOT MODE - click on the outlined face to add a slot (Num / or Esc = done)"
+                : frame.References.PickingReferences ? "REFERENCE MODE - points off (select, Num Enter = ADD, Num + = done)"
                 : frame.PickingPlane ? "SELECTING PLANE - points off (Num 7 to confirm)"
                 : frame.EditMode ? "EDIT MODE - drag the blue points (Num * = done editing)"
                 : "POINTS OFF - clicks only select (Num * to turn on)";
@@ -221,6 +222,8 @@ internal sealed class SolidWorksOverlayForm : Form
                 graphics.DrawEllipse(handlePen, point.X - 9, point.Y - 9, 18, 18);
             }
         }
+
+        DrawSlots(graphics, frame, labelFont, labelTextBrush);
 
         if (points.Length > 0)
         {
@@ -354,6 +357,116 @@ internal sealed class SolidWorksOverlayForm : Form
             {
                 DrawLabel(graphics, label, s.X + 12, s.Y - 26, font, back, fore);
             }
+        }
+    }
+
+    /// <summary>
+    /// Slots: the chosen face (dashed outline with ALONG / ACROSS arrows, and red lines on what slots are
+    /// measured from), each slot's outlines and name (the seed solid, its pattern copies dashed; amber when the
+    /// dashboard edits it, red when it does not fit) and, while placing, the slot a click would add with its
+    /// distances.
+    /// </summary>
+    private void DrawSlots(Graphics graphics, ModelRouteFrame frame, Font font, Brush fore)
+    {
+        var normal = Color.FromArgb(255, 25, 95, 120);
+        var selected = Color.FromArgb(255, 217, 138, 43);
+        var warning = Color.FromArgb(255, 200, 40, 40);
+        if (frame.SlotFace is { } face)
+        {
+            var faceColour = Color.FromArgb(255, 0, 150, 220);
+            using var facePen = new Pen(faceColour, 2f) { DashStyle = DashStyle.Dash };
+            foreach (var edge in face.Edges)
+            {
+                if (edge.Length == 2)
+                {
+                    graphics.DrawLine(facePen, Map(edge[0]), Map(edge[1]));
+                }
+            }
+
+            // While placing: the face's centre line (the slot snaps onto it near it), brighter when it does.
+            if (frame.PlacingSlots && face.CentreLine.Length == 2)
+            {
+                using var centrePen = frame.SlotHoverCentred
+                    ? new Pen(Color.FromArgb(255, 20, 160, 70), 1.5f) { DashStyle = DashStyle.Dot }
+                    : new Pen(Color.FromArgb(160, 0, 150, 220), 1f) { DashStyle = DashStyle.Dot };
+                graphics.DrawLine(centrePen, Map(face.CentreLine[0]), Map(face.CentreLine[1]));
+            }
+
+            // What the Slots card's slot is measured from: the bend corner (virtual sharp) or bar end, and the
+            // centre line or a long edge, as in its SOLIDWORKS sketch.
+            var datumColour = Color.FromArgb(255, 230, 40, 40);
+            using var datumPen = new Pen(datumColour, 2.5f);
+            using var datumDotted = new Pen(datumColour, 2f) { DashStyle = DashStyle.DashDot };
+            using var datumBack = new SolidBrush(Color.FromArgb(255, 160, 25, 25));
+            foreach (var datum in face.Datums ?? [])
+            {
+                if (datum.Points.Length != 2)
+                {
+                    continue;
+                }
+
+                var (from, to) = (Map(datum.Points[0]), Map(datum.Points[1]));
+                graphics.DrawLine(datum.Dotted ? datumDotted : datumPen, from, to);
+                DrawLabel(graphics, datum.Label, to.X + 6, to.Y - 8, font, datumBack, fore);
+            }
+
+            using var arrowPen = new Pen(faceColour, 2f) { CustomEndCap = new AdjustableArrowCap(4, 5) };
+            using var arrowBack = new SolidBrush(faceColour);
+            foreach (var (arrow, label) in new[] { (face.AlongArrow, "ALONG"), (face.AcrossArrow, "ACROSS") })
+            {
+                if (arrow.Length != 2)
+                {
+                    continue;
+                }
+
+                var from = Map(arrow[0]);
+                var to = Map(arrow[1]);
+                if (Math.Abs(to.X - from.X) + Math.Abs(to.Y - from.Y) >= 8)
+                {
+                    graphics.DrawLine(arrowPen, from, to);
+                    DrawLabel(graphics, label, to.X + 6, to.Y - 8, font, arrowBack, fore);
+                }
+            }
+        }
+
+        foreach (var slot in frame.Slots ?? [])
+        {
+            var colour = slot.Warning ? warning : slot.Selected ? selected : normal;
+            using var seedPen = new Pen(colour, slot.Selected ? 3f : 2f);
+            using var copyPen = new Pen(colour, 1.5f) { DashStyle = DashStyle.Dash };
+            using var back = new SolidBrush(colour);
+            for (var i = 0; i < slot.Outlines.Length; i++)
+            {
+                if (slot.Outlines[i].Length >= 3)
+                {
+                    graphics.DrawPolygon(i == 0 ? seedPen : copyPen, slot.Outlines[i].Select(Map).ToArray());
+                }
+            }
+
+            var anchor = Map(slot.Anchor);
+            var name = slot.Outlines.Length > 1 ? $"{slot.Name} ×{slot.Outlines.Length}" : slot.Name;
+            DrawLabel(graphics, slot.Warning ? $"{name} !" : name, anchor.X + 10, anchor.Y + 8, font, back, fore);
+        }
+
+        if (frame.PlacingSlots && frame.SlotHover is PointF hover)
+        {
+            var point = Map(hover);
+            var hoverColour = Color.FromArgb(255, 20, 160, 70);
+            using var hoverPen = new Pen(hoverColour, 2f);
+            using var previewPen = new Pen(hoverColour, 1.5f) { DashStyle = DashStyle.Dash };
+            using var hoverBack = new SolidBrush(Color.FromArgb(255, 20, 120, 60));
+            foreach (var outline in frame.SlotHoverOutlines ?? [])
+            {
+                if (outline.Length >= 3)
+                {
+                    graphics.DrawPolygon(previewPen, outline.Select(Map).ToArray());
+                }
+            }
+
+            graphics.DrawLine(hoverPen, point.X - 5, point.Y, point.X + 5, point.Y);
+            graphics.DrawLine(hoverPen, point.X, point.Y - 5, point.X, point.Y + 5);
+            DrawLabel(graphics, frame.SlotHoverLabel ?? (frame.SlotHoverCentred ? "+ SLOT · centred" : "+ SLOT"),
+                point.X + 12, point.Y + 10, font, hoverBack, fore);
         }
     }
 

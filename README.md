@@ -49,6 +49,7 @@ Active while the mouse is over the SOLIDWORKS graphics view (NumLock on or off);
 | Num 3 | Continue | | |
 | Num 4 | Clear route | | |
 | Num 5 | Flip thickness side (left → right → centred) | Num 6 | Flip width (centred → front → back) |
+| Num / | Place slots on the selected face (on / off) | | |
 
 ### Reference geometry (construction snapping)
 `Num +` (or **Reference mode**) starts selecting: clicks only select in SOLIDWORKS (Ctrl for several, no route points). **ADD** (`Num Enter` or the button) adds the current selection as a new group and clears the SOLIDWORKS selection — repeat for as many groups as needed. `Num +` again = **Done** (adds anything still selected); `Esc` cancels; `Num −` clears all references. ADD also works outside reference mode. Supported: vertices, edges (straight edges as lines; arcs/circles add their centre; other curves as chords), reference axes (infinite), reference points, sketch points/lines/arc centres — including inside assembly components. References are drawn in magenta in SOLIDWORKS.
@@ -72,6 +73,51 @@ While drawing (live cursor and clicks), within 12 px:
 
 Snapping works together with STRAIGHT/ANGLE mode, and a snapped length is not rounded by the length step. References are cleared when you switch documents.
 
+### Slots
+The **3. Slots** card cuts slots, rectangular, square and round holes into a busbar face you select in SOLIDWORKS — typically a busbar that is already built — each one optionally repeated by a SOLIDWORKS linear pattern.
+1. Select a **flat face** of the busbar in SOLIDWORKS.
+2. Press **Use selected face** (`Num /`). The face is outlined in blue with an **ALONG** arrow (the bar direction: the drawing-plane direction in the face when the face stands on the drawing plane, otherwise its longest straight edge) and an **ACROSS** arrow (across the bar height). ACROSS points up the screen as you pick the face (ALONG turns with it), so the upper edge is the long edge that looks higher; the same face picked again while it has slots keeps its arrows. **Red lines** show what slots are measured from (*FROM BEND CORNER* / *FROM BAR END*, and *FROM CENTRE LINE* / *FROM LOWER EDGE* / *FROM UPPER EDGE*; see *Position measured from* below). Drawing pauses and clicks no longer place route points.
+3. **Click on the face** to place a slot — anywhere along the bar and up / down its height. A green dashed preview shows it, with its pattern, where the next click puts it, and its label gives the distances its sketch would get (*+ SLOT · 2 in from bend corner · on centre line*). Clicks snap to reference geometry like route points (add the bolt-hole edges with `Num +` to snap onto their centres — ON POINT / ON LINE / ALIGNED); near the face's dotted centre line they snap onto it; otherwise the position rounds to the *Length step*. A click off the face is ignored. `Num /` or `Esc` stops placing; `Num /` again (with nothing selected) carries on with the same face.
+4. The new slot is **selected** (amber in SOLIDWORKS and in the list): the card now edits it, so set its shape, size, pattern and what it is measured from, and **type its exact distances** (see *Position measured from* below) to move it there. Watch the outlines and the **Slot positions** view update. Click another slot in the list to edit that one; click the selected one again to stop editing (the card then holds the settings for the next slots, which start from the card's values). Instead of clicking on the face, you can also type the distances with no slot selected and press **Add slot at these distances**.
+5. Press **Cut slots**. In an **assembly** the cut is made in the busbar part, which is saved, and the assembly is rebuilt. Once every slot is cut the face is released: select it again to add more.
+
+The card:
+- **Shape**: *Slot* (round ends), *Rectangle*, *Square* or *Circle*. A slot no longer than it is wide is cut as a round hole.
+- **Size**: *Length* (end to end) and *Width* for a slot or rectangle, *Side* for a square, *Diameter* for a circle, in the chosen units. **Bolt size** (1/4–5/8 in or M6–M12) sets the width / side / diameter to that bolt's clearance.
+- **Direction** (slot and rectangle): the long side *Along the bar* or *Across the height* (**⇄** in the list switches one slot).
+- **Always centre on the bar height** (off by default): on, a click sets only the position along the bar, and the slot (or its rows) is centred on the face height. Off, the first slot is centred where you click and the rows go from there.
+- **Position measured from**, per slot: what its sketch dimensions it from.
+  - *Along the bar*: **Auto** (default: the end of the face at a bend, so its bend corner; the start when both ends, or neither, are at a bend), **Start** (the end at the tail of the ALONG arrow) or **End**. Each option says what that end is on the chosen face (*bend corner* or *bar end*), and its arrow (◀ ▶ ▲ ▼) where that end is in the *Slot positions* view.
+  - *Across the height*: **Centre line** (default), **Lower edge** or **Upper edge** (the long edge that looked lower / higher in SOLIDWORKS when you picked the face: the tail / head of the ACROSS arrow), with their arrows the same way.
+  - A reference the face does not have is replaced by the next one it has (no centre line: a long edge; only one end edge: that end).
+  - **The distances** (*From bend corner ◀*, *From lower edge ▼* …): for the selected slot, the two dimensions its sketch will get, from the centre of its first cut-out. Type a value (Enter) to move the slot there. From the centre line a slot stays on the side it is on (a negative value puts it on the other side; 0 puts it on the line). With **Always centre on the bar height** only the distance along the bar can be typed. With no slot selected, type them and press **Add slot at these distances**: a new slot with the card's settings goes there (across left empty: on the centre line).
+- **Pattern**: *Number along the bar* and *Spacing along*, *Rows across the height* and *Spacing across* (centre to centre, the first one included in the count). Once a count is above 1, **Flip direction** appears under its spacing: the copies (or rows) go the other way from the first slot, which stays where it is, and its label shows which way they go (*copies go ◀*). In SOLIDWORKS that is the pattern's *Reverse Direction*. Typing a negative spacing also flips it. Rows centred on the bar height have nothing to flip.
+- **Cut as one slot + SOLIDWORKS linear pattern (editable)** (on by default): each slot becomes its own features in the part —
+  - **Busbar slot N sketch**: the first cut-out, **fully defined** (see below).
+  - **Busbar slot N**: the Cut-Extrude *Up To Next* (through the bar thickness and no further; a blind cut of the bar thickness is the fallback).
+  - **Busbar slot N pattern**: a Linear Pattern of that cut, its directions taken from straight edges of the bar along / across it, and reversed automatically when a copy would land on the wrong side. Edit it to change the count or spacing, or edit a sketch dimension to resize or move every copy.
+  
+  If no straight edge of the bar runs in a pattern direction, or SOLIDWORKS refuses the pattern, that slot's copies are cut from a plain sketch (*Busbar slot N copies*) and the message says so. Turned off, every cut-out of every slot goes into one sketch and one cut (*Busbar slots*).
+
+**Every slot sketch is fully defined**, so each size and position is a dimension you can edit:
+- **Size**: the diameter; the width and overall length (end to end) of a slot; the width and length, or side, of a rectangle / square (kept square by parallel / perpendicular / equal relations). In a sketch holding several copies of one slot (*copies*, or the one-sketch mode), only the first copy has size dimensions; the others are Equal to it.
+- **Direction**: a slot's or rectangle's long axis is parallel to the bar's centre line, or perpendicular to it for *Across the height*.
+- **Position**: the centre of each cut-out is dimensioned from the references its slot chose (*Position measured from*).
+  - Along the bar, from an end of the face. Where the face ends at a bend, that is the bend's **corner** (the virtual sharp, where the face's plane meets the next leg's face on the same side), not the bend line. At a 90° bend the dimension goes to the next leg's edge, which the sketch sees exactly on that corner, so it follows the bar if it changes. At other bend angles a construction line on the corner is set back from the bend line by R·tan(angle/2), R being the bend radius on the face's side. At a bar end it is the end edge.
+  - Across the height, from the bar's centre line or a long edge. A slot on the centre line lies on it instead (a Coincident relation). The centre line is a construction line between the middles of the face's two end edges, so a slot on it stays centred if the bar height changes.
+
+If SOLIDWORKS refuses any of these, its *Fully Define Sketch* closes what is left (measured from the same edges), and the message names any sketch that is still not fully defined.
+
+**Slot positions** (under the 3D busbar preview) shows the chosen face in three.js, from outside the bar (as *Normal To* its sketch looks at it), turned the way it looked in SOLIDWORKS when you pressed *Use selected face*, so a bend on the left in SOLIDWORKS is on the left here too:
+- the face's real outline and holes, with the bar thickness behind it;
+- at each bend, the bend and the start of the next leg, the face's plane and the next leg's face extended (dashed) to the bend corner, and how far that corner is past the bend line;
+- in **red**, what the slots are measured from;
+- each slot (the one being edited amber, the one a click would add green) with the two distances its sketch will get, and its pattern pitch (copies dashed).
+
+The distances are worked out from the same face edges the sketch uses. **Face** looks straight at the face; **Iso** tilts it, from the end being measured from, to show the bend and its corner in 3D. The ALONG / ACROSS arrows below the face match the blue ones over SOLIDWORKS. If you turn the SOLIDWORKS view a long way, press `Num /` again (nothing selected) and the view follows.
+
+**Apply to all slots** gives every placed slot the card's shape, size, direction, references and pattern (positions stay). Slots are named S1, S2, … along the face and listed with the distances their sketch will get (*2 in from bend corner ◀, on centre line*). **⚠** (red) means the slot or its pattern runs off the face (or into an existing hole), or its copies overlap. **✕** removes a slot, **Clear slots** removes all, **Release face** forgets the face. The face is released when you switch documents or press Reset all.
+
 ### Preview before building
 - **Dashboard 3D preview** (three.js, bundled in `wwwroot/lib`): the busbar with its real width, thickness, bend radius and sides, plus the drawing plane and its front direction (blue arrow). Front / Iso / Top views; drag to rotate.
 - **In SOLIDWORKS**: a dotted line shows the bar's other face (thickness side) and the **W** arrow shows the width direction. Num 5 / Num 6 flip them live.
@@ -79,8 +125,15 @@ Snapping works together with STRAIGHT/ANGLE mode, and a snapped length is not ro
 
 ## Creating the busbar (sheet metal)
 Choose the **busbar height** (3–5 in; thickness is always 1/4 in), set the **inner bend radius**, **K-factor**, **width placement** and **flip thickness side** in the dashboard, then click **Create sheet-metal busbar**:
-1. A reference plane is created on the drawing plane (through three helper points in a hidden 3D sketch).
-2. The route is drawn on it as an open 2D sketch (`Busbar WxT route`).
+1. The sketch plane, which is always fully defined:
+   - **Route on Front, Top or Right Plane**: that plane is used. A busbar part made in an assembly starts on its own origin (see below), so this covers every route parallel to one of them.
+   - **Route parallel to one of them, away from it** (a busbar in a part): a plane at a distance from it is created (`Busbar WxT plane`, hidden). Edit that distance to move the whole busbar.
+   - **Drawing plane at an angle to all three** (for example the screen plane in a rotated view): a plane through three helper points in a hidden 3D sketch (`Busbar WxT plane points`). Each point is *Fixed*.
+2. The route is drawn on that plane as an open 2D sketch (`Busbar WxT route`), **fully defined** so the busbar can be reshaped through its dimensions:
+   - **Length**: every segment has a length dimension.
+   - **Direction**: horizontal and vertical segments get that relation. An angled segment gets its angle to the next segment; if no segment is horizontal or vertical, the first one is measured from a horizontal construction line.
+   - **Position**: in a busbar part made in an assembly, the start point lies on the part origin (*Coincident*, no offset to dimension). In a part, where the busbar stays where you drew it, the start point is dimensioned horizontally and vertically from the origin (or lies on it).
+   SOLIDWORKS *Fully Define Sketch* closes anything still free. If the sketch is still not fully defined, the message says so.
 3. A sheet-metal **Base Flange** is made from that sketch: thickness = bar thickness, depth = bar width, bends at every corner with the inner radius and K-factor.
 
 The drawn line is one face of the bar; the thickness goes to one side of it (**Flip thickness side** for the other). The width is centred on the drawing plane or placed fully on one side. Because it is real sheet metal, **Flatten** and the flat pattern give the cut length and bend positions, and you can edit the sketch, thickness or radius afterwards in SOLIDWORKS.
@@ -89,7 +142,7 @@ The drawn line is one face of the bar; the thickness goes to one side of it (**F
 
 **Part vs assembly sides**: *Thickness side* and *Width placement* are remembered separately for parts and for assemblies and switch automatically with the active document (the 2. Busbar card says which set you are editing). Assemblies default to *Back side* width (the route is one long edge of the bar, aligned with the route / 3D sketch) and *Right of line* thickness; set them once and they are kept, also between runs (`%LocalAppData%BusbarCursorTrackingSampleplacement.txt`). Num 5 / Num 6 change the set of the active document.
 
-In an **assembly**, this is built in a new part (default part template), saved next to the assembly as `Busbar_<W>x<T>_<timestamp>.SLDPRT` (in Documents if the assembly is unsaved), inserted with its origin on the assembly origin and fixed. In a **part**, the busbar is added as a separate body.
+In an **assembly**, this is built in a new part (default part template) that starts at its own origin: the route's first point is the part origin. The part is saved next to the assembly as `Busbar_<W>x<T>_<timestamp>.SLDPRT` (in Documents if the assembly is unsaved), then inserted with its origin on the route's first point (axes as the assembly's) and fixed. In a **part**, the busbar is added as a separate body where you drew it.
 
 **Create 3D sketch only** writes just the drawn polyline into the active document.
 

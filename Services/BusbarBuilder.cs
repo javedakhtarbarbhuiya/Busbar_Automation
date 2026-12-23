@@ -165,11 +165,15 @@ public sealed class BusbarSettings
 /// <summary>
 /// Turns a planar polyline (model coordinates, metres) into SOLIDWORKS geometry: either a plain
 /// 3D sketch, or a sheet-metal busbar (Base Flange from an open 2D sketch on the route plane).
-/// In an assembly the busbar is built as a new part, saved next to the assembly and inserted
-/// at the assembly origin so its geometry lands exactly on the drawn route.
+/// In an assembly the busbar is built as a new part that starts at its own origin (the route's first
+/// point), saved next to the assembly and inserted with that origin on the route's first point, so
+/// its geometry lands exactly on the drawn route.
 /// </summary>
 internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
 {
+    private const double OnPlaneM = 1e-6;  // a route point this close (m) to a plane lies on it
+    private const double Parallel = 1e-12; // 1 − |cos| of the angle between two normals this small: parallel planes
+
     public string CreatePathSketch(ModelDoc2 model, IReadOnlyList<Vec3> points)
     {
         EnsureNoActiveSketch(model);
@@ -207,7 +211,8 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
         if (target is not AssemblyDoc assembly)
         {
             EnsureNoActiveSketch(target);
-            var note = BuildBaseFlange(target, points, horizontal, vertical, settings, merge: false, name);
+            var note = SketchConstraints.Quietly(application,
+                () => BuildBaseFlange(target, points, horizontal, vertical, settings, merge: false, name));
             return $"Created sheet-metal {name} in this part.{note}";
         }
 
@@ -231,7 +236,12 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
             part.Extension.SetUserPreferenceInteger((int)swUserPreferenceIntegerValue_e.swUnitSystem, 0,
                 (int)(useInches ? swUnitSystem_e.swUnitSystem_IPS : swUnitSystem_e.swUnitSystem_MMGS));
 
-            var sideNote = BuildBaseFlange(part, points, horizontal, vertical, settings, merge: true, name);
+            // The part is modelled from the route's first point: its route sketch starts on the part origin
+            // (no offset to dimension), and the part is placed in the assembly at that point.
+            var start = points[0];
+            var fromStart = points.Select(point => point - start).ToList();
+            var sideNote = SketchConstraints.Quietly(application,
+                () => BuildBaseFlange(part, fromStart, horizontal, vertical, settings, merge: true, name));
 
             var folder = string.IsNullOrEmpty(assemblyPath)
                 ? System.Environment.GetFolderPath(System.Environment.SpecialFolder.MyDocuments)
@@ -256,9 +266,9 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
                        $"It is still open in the background as {partTitle}.";
             }
 
-            // Part origin on the assembly origin: the part was modelled in assembly coordinates.
-            double[] identity = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
-            component.Transform2 = (MathTransform)math.CreateTransform(identity);
+            // Part origin on the route's first point, part axes along the assembly axes.
+            double[] placement = [1, 0, 0, 0, 1, 0, 0, 0, 1, start.X, start.Y, start.Z, 1, 0, 0, 0];
+            component.Transform2 = (MathTransform)math.CreateTransform(placement);
             target.ClearSelection2(true);
             if (component.Select4(false, null, false))
             {
@@ -267,7 +277,7 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
             target.ClearSelection2(true);
 
             application.CloseDoc(partTitle); // the busbar window; the part stays loaded in the assembly
-            return $"Inserted sheet-metal {name} as {Path.GetFileName(filePath)} (fixed at the assembly origin).{sideNote}";
+            return $"Inserted sheet-metal {name} as {Path.GetFileName(filePath)} (fixed, its origin on the route's first point).{sideNote}";
         }
         catch (InvalidOperationException ex)
         {
@@ -299,26 +309,40 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
         }
     }
 
-    /// <summary>Builds the Base Flange and returns a note about side corrections (empty when none).</summary>
+    /// <summary>
+    /// Builds the Base Flange from a fully defined route sketch, and returns notes about side corrections and
+    /// the sketch (empty when there is nothing to say).
+    /// </summary>
     private string BuildBaseFlange(ModelDoc2 part, IReadOnlyList<Vec3> points, Vec3 horizontal, Vec3 vertical,
         BusbarSettings settings, bool merge, string name)
     {
-        var plane = CreateRoutePlane(part, points[0], horizontal, vertical, name);
+        var (plane, created) = RoutePlane(part, points[0], horizontal, vertical, name);
 
         // Open profile on the route plane.
-        part.ClearSelection2(true);
-        plane.Select2(false, 0);
         var sketchManager = part.SketchManager;
-        sketchManager.InsertSketch(true);
-        if (sketchManager.ActiveSketch is not Sketch profileSketch)
+        var profileSketch = OpenSketch(part, plane);
+        var toSketch = profileSketch.ModelToSketchTransform;
+        if (MissesRoute(points, toSketch))
         {
-            throw new InvalidOperationException("Could not open the busbar sketch.");
+            // The plane missed the route (SOLIDWORKS put it at the wrong place): one through the route instead.
+            sketchManager.InsertSketch(true);
+            DeleteFeature(part, profileSketch);
+            if (created)
+            {
+                DeleteFeature(part, plane);
+            }
+
+            (plane, created) = (PlaneThroughPoints(part, points[0], horizontal, vertical, name), true);
+            profileSketch = OpenSketch(part, plane);
+            toSketch = profileSketch.ModelToSketchTransform;
         }
 
-        var toSketch = profileSketch.ModelToSketchTransform;
+        string? routeState;
         try
         {
-            DrawConnectedLines(part, points.Select(point => ToSketch(point, toSketch)).ToList());
+            var corners = points.Select(point => ToSketch(point, toSketch)).ToList();
+            var lines = DrawConnectedLines(part, corners);
+            routeState = DefineRoute(part, profileSketch, lines, corners, toSketch);
         }
         finally
         {
@@ -366,12 +390,80 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
         flange.Name = name;
         var note = EnforceSides(part, flange, points, horizontal, vertical, settings);
         note += ApplyMaterial(part, flange, settings, wholePart: merge);
+        note += routeState is null
+            ? " Its route sketch is fully defined: change its dimensions to reshape the busbar."
+            : $" Its route sketch is {routeState}: check it in SOLIDWORKS.";
 
-        plane.Select2(false, 0);
-        part.BlankRefGeom();
+        if (created)
+        {
+            plane.Select2(false, 0);
+            part.BlankRefGeom();
+        }
+
         part.ClearSelection2(true);
         part.GraphicsRedraw2();
         return note;
+    }
+
+    /// <summary>
+    /// Relations and dimensions that fully define the route sketch (see <see cref="RouteSketch"/>), its start
+    /// measured from the part origin. Null when SOLIDWORKS reports the sketch fully defined, otherwise what it is.
+    /// </summary>
+    private string? DefineRoute(ModelDoc2 part, Sketch sketch, IReadOnlyList<SketchLine> lines, IReadOnlyList<Vec3> corners,
+        MathTransform toSketch)
+    {
+        try
+        {
+            var toModel = toSketch.Inverse() as MathTransform
+                ?? throw new InvalidOperationException("Could not map the route sketch back into the part.");
+            var origin = new NamedEntity($"Point1@{OriginName(part)}", "EXTSKETCHPOINT");
+            return RouteSketch.FullyDefine(part, sketch, lines, corners, point => Transform(point, toModel),
+                (origin, ToSketch(new Vec3(0, 0, 0), toSketch)));
+        }
+        catch (Exception exception) when (SketchConstraints.IsInteropError(exception) || exception is InvalidOperationException)
+        {
+            return "not fully defined (SOLIDWORKS refused a relation or dimension)";
+        }
+        finally
+        {
+            part.SketchManager.AddToDB = false;
+            part.ClearSelection2(true);
+        }
+    }
+
+    /// <summary>The name of the part's origin ("Origin" in an English SOLIDWORKS).</summary>
+    private static string OriginName(ModelDoc2 part)
+    {
+        for (var feature = part.FirstFeature() as Feature; feature is not null; feature = feature.GetNextFeature() as Feature)
+        {
+            if (feature.GetTypeName2() == "OriginProfileFeature")
+            {
+                return feature.Name;
+            }
+        }
+
+        return "Origin";
+    }
+
+    /// <summary>True when a route point is off the sketch plane (if that cannot be told, drawing will say so).</summary>
+    private bool MissesRoute(IReadOnlyList<Vec3> points, MathTransform toSketch)
+    {
+        try
+        {
+            return points.Any(point => Math.Abs(Transform(point, toSketch).Z) > OnPlaneM);
+        }
+        catch (Exception exception) when (SketchConstraints.IsInteropError(exception) || exception is InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private static Sketch OpenSketch(ModelDoc2 part, Feature plane)
+    {
+        part.ClearSelection2(true);
+        plane.Select2(false, 0);
+        part.SketchManager.InsertSketch(true);
+        return part.SketchManager.ActiveSketch as Sketch ?? throw new InvalidOperationException("Could not open the busbar sketch.");
     }
 
     /// <summary>
@@ -542,8 +634,137 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
         return (probe - nearestPoint).Dot(outward) < 0;
     }
 
-    /// <summary>A reference plane through three points of the route plane (from a helper 3D sketch).</summary>
-    private Feature CreateRoutePlane(ModelDoc2 part, Vec3 origin, Vec3 horizontal, Vec3 vertical, string name)
+    /// <summary>
+    /// The plane the route is sketched on, fully defined: the plane through the part origin that the route lies
+    /// on (Front, Top or Right); else a plane at a distance from the one it is parallel to; else, for a route at an
+    /// angle to all of them, a plane through three fixed points. Created: made here (it is hidden once the busbar
+    /// is built).
+    /// </summary>
+    private (Feature Plane, bool Created) RoutePlane(ModelDoc2 part, Vec3 start, Vec3 horizontal, Vec3 vertical, string name)
+    {
+        var normal = horizontal.Cross(vertical).Normalized();
+        if (PlaneThroughOrigin(part, normal) is (Feature parallel, Vec3 along))
+        {
+            var offset = start.Dot(along);
+            if (Math.Abs(offset) < OnPlaneM)
+            {
+                return (parallel, false);
+            }
+
+            if (OffsetPlane(part, parallel, along, offset, name) is Feature offsetPlane)
+            {
+                return (offsetPlane, true);
+            }
+        }
+
+        return (PlaneThroughPoints(part, start, horizontal, vertical, name), true);
+    }
+
+    /// <summary>The first reference plane through the part origin with this normal (Front, Top and Right come first), and its normal.</summary>
+    private (Feature Plane, Vec3 Normal)? PlaneThroughOrigin(ModelDoc2 part, Vec3 normal)
+    {
+        for (var feature = part.FirstFeature() as Feature; feature is not null; feature = feature.GetNextFeature() as Feature)
+        {
+            if (feature.GetTypeName2() == "RefPlane" && PlaneOf(feature) is (Vec3 planeNormal, Vec3 onPlane)
+                && 1 - Math.Abs(planeNormal.Dot(normal)) < Parallel && Math.Abs(onPlane.Dot(planeNormal)) < OnPlaneM)
+            {
+                return (feature, planeNormal);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// A plane <paramref name="offset"/> (m) from <paramref name="reference"/> along <paramref name="normal"/>: a
+    /// Distance plane, so its position is one dimension. Null if SOLIDWORKS does not make it there.
+    /// </summary>
+    private Feature? OffsetPlane(ModelDoc2 part, Feature reference, Vec3 normal, double offset, string name)
+    {
+        var distance = (int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_Distance;
+        var flip = (int)swRefPlaneReferenceConstraints_e.swRefPlaneReferenceConstraint_OptionFlip;
+        foreach (var constraint in new[] { distance, distance | flip })
+        {
+            part.ClearSelection2(true);
+            reference.Select2(false, 0);
+            var plane = part.FeatureManager.InsertRefPlane(constraint, Math.Abs(offset), 0, 0, 0, 0) as Feature;
+            part.ClearSelection2(true);
+            if (plane is null)
+            {
+                continue;
+            }
+
+            // SOLIDWORKS chooses the side: keep the plane only if the route is on it, else try the other side.
+            if (PlaneOf(plane) is (Vec3 planeNormal, Vec3 onPlane) && 1 - Math.Abs(planeNormal.Dot(normal)) < Parallel
+                && Math.Abs(onPlane.Dot(normal) - offset) < Math.Min(OnPlaneM, Math.Abs(offset)))
+            {
+                plane.Name = $"{name} plane";
+                return plane;
+            }
+
+            DeleteFeature(part, plane);
+        }
+
+        return null;
+    }
+
+    /// <summary>A reference plane's unit normal and a point on it (model space): from its corners, else its transform.</summary>
+    private (Vec3 Normal, Vec3 Point)? PlaneOf(Feature feature)
+    {
+        try
+        {
+            if (feature.GetSpecificFeature2() is not RefPlane plane)
+            {
+                return null;
+            }
+
+            var corners = CornerPoints(plane);
+            if (corners.Count >= 3)
+            {
+                var normal = (corners[1] - corners[0]).Cross(corners[2] - corners[0]);
+                if (normal.Length > 1e-12)
+                {
+                    return (normal.Normalized(), corners[0]);
+                }
+            }
+
+            return plane.Transform is MathTransform transform // plane → model, its Z axis the normal
+                ? (TransformVector(new Vec3(0, 0, 1), transform).Normalized(), Transform(new Vec3(0, 0, 0), transform))
+                : null;
+        }
+        catch (Exception exception) when (SketchConstraints.IsInteropError(exception) || exception is InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A reference plane's corners (model space), given as points or as x, y, z values.</summary>
+    private static List<Vec3> CornerPoints(RefPlane plane)
+    {
+        var corners = new List<Vec3>();
+        switch (plane.CornerPoints)
+        {
+            case object[] items when items.Length > 0 && items.All(item => item is MathPoint):
+                corners.AddRange(items.Select(item => ComValues.ToVec3(((MathPoint)item).ArrayData)).OfType<Vec3>());
+                break;
+            case Array values:
+                var numbers = ComValues.ToDoubleArray(values);
+                for (var i = 0; i + 2 < numbers.Length; i += 3)
+                {
+                    corners.Add(new Vec3(numbers[i], numbers[i + 1], numbers[i + 2]));
+                }
+
+                break;
+        }
+
+        return corners;
+    }
+
+    /// <summary>
+    /// For a route at an angle to every plane through the origin: a reference plane through three points of a
+    /// helper 3D sketch, each point fixed where it is, so the plane cannot move and the 3D sketch is fully defined.
+    /// </summary>
+    private static Feature PlaneThroughPoints(ModelDoc2 part, Vec3 origin, Vec3 horizontal, Vec3 vertical, string name)
     {
         var sketchManager = part.SketchManager;
         var size = 0.05;
@@ -557,18 +778,38 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
         }
 
         var sketchPoints = new List<SketchPoint>();
-        sketchManager.AddToDB = true;
         try
         {
-            foreach (var corner in corners)
+            sketchManager.AddToDB = true;
+            try
             {
-                sketchPoints.Add(sketchManager.CreatePoint(corner.X, corner.Y, corner.Z)
-                    ?? throw new InvalidOperationException("Could not create the busbar plane points."));
+                foreach (var corner in corners)
+                {
+                    sketchPoints.Add(sketchManager.CreatePoint(corner.X, corner.Y, corner.Z)
+                        ?? throw new InvalidOperationException("Could not create the busbar plane points."));
+                }
+            }
+            finally
+            {
+                sketchManager.AddToDB = false;
+            }
+
+            try
+            {
+                var tools = new SketchConstraints(part, helper);
+                foreach (var point in sketchPoints)
+                {
+                    tools.Relate(swConstraintType_e.swConstraintType_FIXED, point);
+                }
+            }
+            catch (Exception exception) when (SketchConstraints.IsInteropError(exception))
+            {
+                // Left free: the plane is still in the right place.
             }
         }
         finally
         {
-            sketchManager.AddToDB = false;
+            part.ClearSelection2(true);
             sketchManager.Insert3DSketch(true);
         }
 
@@ -598,8 +839,8 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
         return plane;
     }
 
-    /// <summary>Draws a polyline into the active sketch and merges the shared end points.</summary>
-    private static void DrawConnectedLines(ModelDoc2 model, IReadOnlyList<Vec3> points)
+    /// <summary>Draws a polyline into the active sketch, merges the shared end points and returns its lines in order.</summary>
+    private static List<SketchLine> DrawConnectedLines(ModelDoc2 model, IReadOnlyList<Vec3> points)
     {
         var sketchManager = model.SketchManager;
         var lines = new List<SketchLine>();
@@ -634,6 +875,29 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
             sketchManager.AddToDB = false;
             model.ClearSelection2(true);
         }
+
+        return lines;
+    }
+
+    /// <summary>Deletes a feature this builder made (a plane, or a sketch): given as anything SOLIDWORKS sees as a feature.</summary>
+    private static void DeleteFeature(ModelDoc2 part, object item)
+    {
+        try
+        {
+            part.ClearSelection2(true);
+            if (item is Feature feature && feature.Select2(false, 0))
+            {
+                part.Extension.DeleteSelection2((int)swDeleteSelectionOptions_e.swDelete_Absorbed);
+            }
+        }
+        catch (Exception exception) when (SketchConstraints.IsInteropError(exception))
+        {
+            // Already gone (SOLIDWORKS drops an empty sketch on its own), or left for the user to delete.
+        }
+        finally
+        {
+            part.ClearSelection2(true);
+        }
     }
 
     private static void EnsureNoActiveSketch(ModelDoc2 model)
@@ -644,12 +908,21 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
         }
     }
 
-    private Vec3 ToSketch(Vec3 modelPoint, MathTransform modelToSketch)
+    /// <summary>A model point in the sketch, on its plane (Z = 0).</summary>
+    private Vec3 ToSketch(Vec3 modelPoint, MathTransform modelToSketch) => Transform(modelPoint, modelToSketch) with { Z = 0 };
+
+    private Vec3 Transform(Vec3 point, MathTransform transform)
     {
-        var point = (MathPoint)math.CreatePoint(modelPoint.ToArray());
-        var sketchPoint = ComValues.ToVec3(((MathPoint)point.MultiplyTransform(modelToSketch)).ArrayData)
-            ?? throw new InvalidOperationException("Could not map the route into its sketch.");
-        return sketchPoint with { Z = 0 };
+        var mathPoint = (MathPoint)math.CreatePoint(point.ToArray());
+        return ComValues.ToVec3(((MathPoint)mathPoint.MultiplyTransform(transform)).ArrayData)
+            ?? throw new InvalidOperationException("Could not map the route between the part and its sketch.");
+    }
+
+    private Vec3 TransformVector(Vec3 vector, MathTransform transform)
+    {
+        var mathVector = (MathVector)math.CreateVector(vector.ToArray());
+        return ComValues.ToVec3(((MathVector)mathVector.MultiplyTransform(transform)).ArrayData)
+            ?? throw new InvalidOperationException("Could not map a direction between the part and a plane.");
     }
 
     private static string UniquePath(string folder, string baseName)
