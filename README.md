@@ -54,6 +54,14 @@ Active while the mouse is over the SOLIDWORKS graphics view (NumLock on or off);
 ### Reference geometry (construction snapping)
 `Num +` (or **Reference mode**) starts selecting: clicks only select in SOLIDWORKS (Ctrl for several, no route points). **ADD** (`Num Enter` or the button) adds the current selection as a new group and clears the SOLIDWORKS selection — repeat for as many groups as needed. `Num +` again = **Done** (adds anything still selected); `Esc` cancels; `Num −` clears all references. ADD also works outside reference mode. Supported: vertices, edges (straight edges as lines; arcs/circles add their centre; other curves as chords), reference axes (infinite), reference points, sketch points/lines/arc centres — including inside assembly components. References are drawn in magenta in SOLIDWORKS.
 
+**Hole centres** are added automatically, so a slot (or a route point) can go exactly on a hole of other geometry, such as a breaker's base bracket. ADD any of these and the hole's centre becomes a snap point, drawn as a green circle with a cross:
+- an edge of the hole: one edge is enough, it finds the rest; round, square, rectangular and slot-shaped holes;
+- the flat face the holes are cut in: the centre of every hole in it;
+- a hole's wall (a cylinder): its centre;
+- sketch lines / arcs drawn round a hole that join up into a closed outline: the outline's centre.
+
+The group's summary in the list counts them (for example "4 edges, 1 hole centre"). When placing slots the cursor snaps onto the centre (ON POINT), projected straight onto the busbar face.
+
 The **first point** snaps too: before the first click the marker and label already show where it will land (without a chosen plane the preview uses a screen-facing plane, and the click then snaps on the plane taken from the clicked face).
 
 While drawing (live cursor and clicks), within 12 px:

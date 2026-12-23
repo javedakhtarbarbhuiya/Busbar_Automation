@@ -7,7 +7,7 @@ namespace BusbarCursorTrackingSample.Services;
 internal readonly record struct ReferenceLine(Vec3 Start, Vec3 End, bool Infinite);
 
 /// <summary>One "add" of reference geometry: can be switched on/off or removed on its own.</summary>
-internal sealed class ReferenceGroup(int id, string name, List<Vec3> points, List<ReferenceLine> lines, string summary)
+internal sealed class ReferenceGroup(int id, string name, List<Vec3> points, List<ReferenceLine> lines, string summary, List<Vec3> holeCentres)
 {
     public int Id => id;
     public string Name => name;
@@ -15,6 +15,7 @@ internal sealed class ReferenceGroup(int id, string name, List<Vec3> points, Lis
     public bool Enabled { get; set; } = true;
     public List<Vec3> Points => points;
     public List<ReferenceLine> Lines => lines;
+    public List<Vec3> HoleCentres => holeCentres; // also in Points; drawn as centre marks
 }
 
 /// <summary>What the dashboard lists for each reference group.</summary>
@@ -22,8 +23,10 @@ public sealed record ReferenceGroupInfo(int Id, string Name, string Summary, boo
 
 /// <summary>
 /// Construction references the cursor snaps to while drawing, kept as separate groups. Points are
-/// vertices, circle centres, reference points and sketch points; lines are edges, axes and sketch
-/// lines (curved edges as short chords). Everything is in model (top-level document) coordinates.
+/// vertices, circle centres, hole centres, reference points and sketch points; lines are edges, axes and
+/// sketch lines (curved edges as short chords). Everything is in model (top-level document) coordinates.
+/// A hole's centre (round, square, rectangular or a slot) is added on its own when an edge of the hole,
+/// the face it is cut in, or its wall is selected, or sketch entities that close round it are.
 /// </summary>
 internal sealed class ReferenceSet
 {
@@ -32,6 +35,7 @@ internal sealed class ReferenceSet
     private readonly List<ReferenceGroup> _groups = [];
     private List<Vec3> _activePoints = [];
     private List<ReferenceLine> _activeLines = [];
+    private List<Vec3> _activeHoleCentres = [];
     private int _nextId = 1;
 
     /// <summary>Points of all enabled groups.</summary>
@@ -39,6 +43,9 @@ internal sealed class ReferenceSet
 
     /// <summary>Lines of all enabled groups.</summary>
     public IReadOnlyList<ReferenceLine> Lines => _activeLines;
+
+    /// <summary>Hole centres of all enabled groups (they are snap points too).</summary>
+    public IReadOnlyList<Vec3> HoleCentres => _activeHoleCentres;
 
     public bool IsEmpty => _activePoints.Count == 0 && _activeLines.Count == 0;
 
@@ -73,6 +80,7 @@ internal sealed class ReferenceSet
     {
         _activePoints = _groups.Where(g => g.Enabled).SelectMany(g => g.Points).ToList();
         _activeLines = _groups.Where(g => g.Enabled).SelectMany(g => g.Lines).ToList();
+        _activeHoleCentres = _groups.Where(g => g.Enabled).SelectMany(g => g.HoleCentres).ToList();
     }
 
     /// <summary>Adds everything currently selected in SOLIDWORKS as a new group. Returns (added, ignored) item counts.</summary>
@@ -104,6 +112,7 @@ internal sealed class ReferenceSet
             }
         }
 
+        collector.AddHoleCentres();
         if (collector.Kinds.Count == 0)
         {
             return (0, ignored);
@@ -113,7 +122,7 @@ internal sealed class ReferenceSet
             .GroupBy(kind => kind)
             .Select(g => $"{g.Count()} {(g.Count() == 1 ? g.Key : Plural(g.Key))}"));
         var id = _nextId++;
-        _groups.Add(new ReferenceGroup(id, $"Ref {id}", collector.Points, collector.Lines, summary));
+        _groups.Add(new ReferenceGroup(id, $"Ref {id}", collector.Points, collector.Lines, summary, collector.HoleCentres));
         Rebuild();
         return (collector.Kinds.Count, ignored);
     }
@@ -121,6 +130,7 @@ internal sealed class ReferenceSet
     private static string Plural(string kind) => kind switch
     {
         "vertex" => "vertices",
+        "face" => "faces",
         "axis" => "axes",
         _ => kind + "s",
     };
@@ -131,6 +141,38 @@ internal sealed class ReferenceSet
         public List<Vec3> Points { get; } = [];
         public List<ReferenceLine> Lines { get; } = [];
         public List<string> Kinds { get; } = [];
+
+        private readonly List<Vec3> _holeCentres = [];               // model space, one per hole
+
+        public List<Vec3> HoleCentres => _holeCentres;
+        private readonly List<(Vec3 Start, Vec3 End)> _sketchEnds = []; // selected sketch lines / arcs, model space
+
+        /// <summary>The hole centres found (each once), and the centres of sketch outlines that close on themselves.</summary>
+        public void AddHoleCentres()
+        {
+            foreach (var centre in SketchOutlineCentres())
+            {
+                AddHoleCentre(centre);
+            }
+
+            foreach (var centre in _holeCentres)
+            {
+                if (!Points.Any(point => (point - centre).Length < 1e-7))
+                {
+                    Points.Add(centre);
+                }
+
+                Kinds.Add("hole centre");
+            }
+        }
+
+        private void AddHoleCentre(Vec3 centre)
+        {
+            if (!_holeCentres.Any(other => (other - centre).Length < 1e-7))
+            {
+                _holeCentres.Add(centre);
+            }
+        }
 
         public bool Add(object? item, MathTransform? toModel)
         {
@@ -145,6 +187,15 @@ internal sealed class ReferenceSet
 
                 case Edge edge when AddEdge(edge, toModel):
                     Kinds.Add("edge");
+                    if (InnerLoop(edge) is Loop2 hole && LoopCentre(hole, toModel) is Vec3 holeCentre)
+                    {
+                        AddHoleCentre(holeCentre); // the hole this edge runs round
+                    }
+
+                    return true;
+
+                case Face2 face when AddFaceHoles(face, toModel):
+                    Kinds.Add("face");
                     return true;
 
                 case RefPoint refPoint:
@@ -260,18 +311,172 @@ internal sealed class ReferenceSet
                     Lines.Add(new ReferenceLine(start, end, false));
                     Points.Add(start);
                     Points.Add(end);
+                    _sketchEnds.Add((start, end));
                     return true;
 
                 case SketchArc arc when arc.GetCenterPoint2() is SketchPoint centre:
                     Points.Add(Transform(SketchToModel(sketch, centre), toModel));
-                    if (arc.GetStartPoint2() is SketchPoint s) Points.Add(Transform(SketchToModel(sketch, s), toModel));
-                    if (arc.GetEndPoint2() is SketchPoint e) Points.Add(Transform(SketchToModel(sketch, e), toModel));
+                    if (arc.GetStartPoint2() is SketchPoint s && arc.GetEndPoint2() is SketchPoint e)
+                    {
+                        var arcStart = Transform(SketchToModel(sketch, s), toModel);
+                        var arcEnd = Transform(SketchToModel(sketch, e), toModel);
+                        Points.Add(arcStart);
+                        Points.Add(arcEnd);
+                        if ((arcStart - arcEnd).Length > 1e-9)
+                        {
+                            _sketchEnds.Add((arcStart, arcEnd)); // a slot's round end, part of an outline
+                        }
+                    }
+
                     return true;
 
                 default:
                     return false;
             }
         }
+
+        /// <summary>
+        /// A selected face: the centre of every hole cut in it (a flat face, such as a bracket's front), or, for a
+        /// hole's wall (a cylinder, or a face with no holes in it that is not flat), the centre of the hole it lines.
+        /// </summary>
+        private bool AddFaceHoles(Face2 face, MathTransform? toModel)
+        {
+            var loops = ((face.GetLoops() as object[]) ?? []).OfType<Loop2>().ToList();
+            var flat = face.GetSurface() is Surface surface && surface.IsPlane();
+            var holes = loops.Where(loop => !loop.IsOuter()).ToList();
+            var before = _holeCentres.Count;
+            if (flat)
+            {
+                foreach (var loop in holes)
+                {
+                    if (LoopCentre(loop, toModel) is Vec3 centre)
+                    {
+                        AddHoleCentre(centre);
+                    }
+                }
+            }
+            else
+            {
+                // A wall: the middle of its circular edges' centres (both rims of a round hole).
+                var centres = ((face.GetEdges() as object[]) ?? []).OfType<Edge>()
+                    .Select(edge => edge.GetCurve() as Curve)
+                    .Where(curve => curve is not null && curve.IsCircle())
+                    .Select(curve => ComValues.ToVec3(curve!.CircleParams))
+                    .OfType<Vec3>()
+                    .ToList();
+                if (centres.Count > 0)
+                {
+                    var sum = centres.Aggregate(new Vec3(0, 0, 0), (total, centre) => total + centre);
+                    AddHoleCentre(Transform(sum * (1d / centres.Count), toModel));
+                }
+            }
+
+            return _holeCentres.Count > before;
+        }
+
+        /// <summary>The hole an edge runs round: an inner loop of the flat face it is cut in.</summary>
+        private static Loop2? InnerLoop(Edge edge)
+        {
+            foreach (var coEdge in ((edge.GetCoEdges() as object[]) ?? []).OfType<CoEdge>())
+            {
+                if (coEdge.GetLoop() is Loop2 loop && !loop.IsOuter()
+                    && loop.GetFace() is Face2 face && face.GetSurface() is Surface surface && surface.IsPlane())
+                {
+                    return loop;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// The centre of a hole's outline (model space). A hole of straight edges (square, rectangle): where its
+        /// diagonals cross, the middle of its corners. With round edges (a circle, a slot's ends) the middle of the
+        /// outline's points, the edges' own tessellation; those holes are symmetric, so that is their centre.
+        /// </summary>
+        private Vec3? LoopCentre(Loop2 loop, MathTransform? toModel)
+        {
+            var corners = new List<Vec3>();
+            var outline = new List<Vec3>();
+            var round = false;
+            foreach (var edge in ((loop.GetEdges() as object[]) ?? []).OfType<Edge>())
+            {
+                var range = edge.GetCurveParams3();
+                if (edge.GetCurve() is not Curve curve
+                    || ComValues.ToVec3(range?.StartPoint) is not Vec3 start || ComValues.ToVec3(range?.EndPoint) is not Vec3 end)
+                {
+                    continue;
+                }
+
+                corners.Add(start);
+                corners.Add(end);
+                if (curve.IsLine())
+                {
+                    continue;
+                }
+
+                round = true;
+                if (curve.GetTessPts(0.0002, 0.001, start.ToArray(), end.ToArray()) is object tessellation)
+                {
+                    var values = ComValues.ToDoubleArray(tessellation);
+                    for (var i = 0; i + 2 < values.Length; i += 3)
+                    {
+                        outline.Add(new Vec3(values[i], values[i + 1], values[i + 2]));
+                    }
+                }
+
+                if (curve.IsCircle() && ComValues.ToDoubleArray(curve.CircleParams) is { Length: >= 7 } circle
+                    && (start - end).Length < 1e-9)
+                {
+                    return Transform(new Vec3(circle[0], circle[1], circle[2]), toModel); // a whole circle: its centre
+                }
+            }
+
+            var points = round && outline.Count > 0 ? outline.Concat(corners).ToList() : corners;
+            return points.Count == 0 ? null : Transform(Middle(points), toModel);
+        }
+
+        /// <summary>Centres of the selected sketch lines / arcs that join up into closed outlines (a drawn square, slot …).</summary>
+        private IEnumerable<Vec3> SketchOutlineCentres()
+        {
+            var unused = _sketchEnds.ToList();
+            while (unused.Count > 0)
+            {
+                // Grow one chain of segments that share end points.
+                var chain = new List<(Vec3 Start, Vec3 End)> { unused[0] };
+                unused.RemoveAt(0);
+                for (var grown = true; grown;)
+                {
+                    grown = false;
+                    for (var i = unused.Count - 1; i >= 0; i--)
+                    {
+                        if (chain.Any(segment => Touches(segment, unused[i])))
+                        {
+                            chain.Add(unused[i]);
+                            unused.RemoveAt(i);
+                            grown = true;
+                        }
+                    }
+                }
+
+                // Closed: every end point is shared by exactly two segment ends.
+                var ends = chain.SelectMany(segment => new[] { segment.Start, segment.End }).ToList();
+                if (chain.Count >= 2 && ends.All(end => ends.Count(other => (other - end).Length < 1e-7) == 2))
+                {
+                    yield return Middle(ends);
+                }
+            }
+        }
+
+        private static bool Touches((Vec3 Start, Vec3 End) a, (Vec3 Start, Vec3 End) b) =>
+            (a.Start - b.Start).Length < 1e-7 || (a.Start - b.End).Length < 1e-7
+            || (a.End - b.Start).Length < 1e-7 || (a.End - b.End).Length < 1e-7;
+
+        /// <summary>The middle of the points' extent (in model axes).</summary>
+        private static Vec3 Middle(List<Vec3> points) => new(
+            (points.Min(p => p.X) + points.Max(p => p.X)) / 2,
+            (points.Min(p => p.Y) + points.Max(p => p.Y)) / 2,
+            (points.Min(p => p.Z) + points.Max(p => p.Z)) / 2);
 
         private Vec3 SketchToModel(Sketch sketch, SketchPoint point)
         {

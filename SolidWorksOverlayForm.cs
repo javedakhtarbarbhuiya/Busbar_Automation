@@ -331,6 +331,18 @@ internal sealed class SolidWorksOverlayForm : Form
             graphics.DrawPolygon(pointPen, [new PointF(p.X, p.Y - 5), new PointF(p.X + 5, p.Y), new PointF(p.X, p.Y + 5), new PointF(p.X - 5, p.Y)]);
         }
 
+        // Hole centres (worked out from the hole's edges): a circle with a cross, to put a slot on.
+        using (var centrePen = new Pen(Color.FromArgb(230, 55, 210, 125), 1.6f))
+        {
+            foreach (var centre in references.HoleCentres ?? [])
+            {
+                var c = Map(centre);
+                graphics.DrawEllipse(centrePen, c.X - 6, c.Y - 6, 12, 12);
+                graphics.DrawLine(centrePen, c.X - 9, c.Y, c.X + 9, c.Y);
+                graphics.DrawLine(centrePen, c.X, c.Y - 9, c.X, c.Y + 9);
+            }
+        }
+
         if (references.SnapPoint is PointF snap)
         {
             var s = Map(snap);

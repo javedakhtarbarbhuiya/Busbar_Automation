@@ -80,7 +80,8 @@ public sealed record ReferenceOverlay(
     PointF[][] TrackLines,
     ReferenceGroupInfo[] Groups,
     bool PlacingPoints,
-    double SnapOffsetMm = 0)
+    double SnapOffsetMm = 0,
+    PointF[]? HoleCentres = null)
 {
     public static readonly ReferenceOverlay Empty = new([], [], [], false, 0, 0, null, null, [], [], true);
 }
@@ -2794,7 +2795,8 @@ public sealed class SolidWorksModelRouteTracker
 
         return new ReferenceOverlay(points, lines, axes, _pickingReferences,
             _references.Points.Count, _references.Lines.Count, _snap?.Kind, snapPoint, trackLines,
-            _references.Describe(), PlacingPointsActive, Settings.ReferenceLineOffsetMm);
+            _references.Describe(), PlacingPointsActive, Settings.ReferenceLineOffsetMm,
+            _references.HoleCentres.Select(projection.Normalize).ToArray());
     }
 
     /// <summary>Offsets a 2D polyline to its left (positive) or right (negative) with mitred corners.</summary>
