@@ -4,8 +4,10 @@ using SolidWorks.Interop.swconst;
 
 namespace BusbarCursorTrackingSample.Services;
 
-/// <summary>What "Cut slots" did: the ids of the slots that were cut, and what to tell the user.</summary>
-internal sealed record SlotCutResult(IReadOnlyCollection<int> CutIds, string Message);
+/// <summary>
+/// What "Cut slots" did: the ids of the slots that were cut, what to tell the user, and only what went wrong (null: nothing).
+/// </summary>
+internal sealed record SlotCutResult(IReadOnlyCollection<int> CutIds, string Message, string? Problem = null);
 
 /// <summary>
 /// The flat busbar face that slots are placed on, chosen by selecting it in SOLIDWORKS. "Model" space is
@@ -79,38 +81,79 @@ internal sealed class SlotFace
     }
 
     /// <summary>
-    /// Reads the selected flat face. The "along" direction is the drawing plane's direction lying in the face
-    /// when the face stands on the drawing plane (a busbar built from the route), otherwise the face's
-    /// longest straight edge. Which way it points is chosen so that ACROSS (along × normal) points up the SOLIDWORKS
-    /// screen as the face is picked (<paramref name="modelToView"/>: view pixels, y down): the upper edge is then the
-    /// long edge that looks higher. The face of <paramref name="keep"/> picked again keeps its directions instead,
-    /// so the slots on it stay where they are.
+    /// Reads every selected flat face, the last selected first (<paramref name="ignored"/>: how many selected things are
+    /// not one). The same face of another instance of the same part is left out (<paramref name="repeated"/>): cutting
+    /// the part changes every instance. Null with the reason when there is none.
     /// </summary>
-    public static SlotFace? FromSelection(ModelDoc2 model, MathUtility math, string documentKey, Vec3? routePlaneNormal,
-        Func<Vec3, Vec3>? modelToView, SlotFace? keep, out string error)
+    public static List<SlotFace>? AllFromSelection(ModelDoc2 model, MathUtility math, string documentKey, Vec3? routePlaneNormal,
+        Func<Vec3, Vec3>? modelToView, IReadOnlyList<SlotFace> keep, out int ignored, out int repeated, out string error)
     {
-        error = "";
+        (ignored, repeated, error) = (0, 0, "");
         var selection = (SelectionMgr)model.SelectionManager;
         var count = selection.GetSelectedObjectCount2(-1);
-        Face2? face = null;
-        Component2? component = null;
-        for (var i = count; i >= 1 && face is null; i--)
+        var faces = new List<SlotFace>();
+        for (var i = count; i >= 1; i--)
         {
-            if (selection.GetSelectedObject6(i, -1) is Face2 selected)
+            if (selection.GetSelectedObject6(i, -1) is not Face2 selected)
             {
-                face = selected;
-                component = selection.GetSelectedObjectsComponent4(i, -1) as Component2;
+                error = error.Length > 0 ? error : "The selection is not a face. Select a flat face of the busbar.";
+                ignored++;
+            }
+            else if (Read(selected, selection.GetSelectedObjectsComponent4(i, -1) as Component2, math, documentKey,
+                         routePlaneNormal, modelToView, keep, out var reason) is not { } face)
+            {
+                error = reason;
+                ignored++;
+            }
+            else if (faces.FindIndex(face.IsSameCut) is >= 0 and var twin)
+            {
+                repeated++;
+                if (keep.Any(face.IsSamePlace))
+                {
+                    faces[twin] = face; // of two instances, the one the slots are already on
+                }
+            }
+            else
+            {
+                faces.Add(face);
             }
         }
 
-        if (face is null)
+        if (faces.Count > 0)
         {
-            error = count == 0
-                ? "Select a flat face of the busbar in SOLIDWORKS first."
-                : "The selection is not a face. Select a flat face of the busbar.";
-            return null;
+            return faces;
         }
 
+        error = count == 0 ? "Select a flat face of the busbar in SOLIDWORKS first." : error;
+        return null;
+    }
+
+    /// <summary>True for the same face in space.</summary>
+    public bool IsSamePlace(SlotFace other) => (other.Origin - Origin).Length < 1e-6 && other.Normal.Dot(Normal) > 0.9999;
+
+    /// <summary>True when cutting one also cuts the other: the same face, or that face in another instance of the same part.</summary>
+    public bool IsSameCut(SlotFace other) => IsSamePlace(other)
+        || (Component is { } mine && other.Component is { } theirs
+            && mine.GetPathName() is { Length: > 0 } path // unsaved parts have none: never taken for the same
+            && string.Equals(path, theirs.GetPathName(), StringComparison.OrdinalIgnoreCase)
+            && (other.ToPart(0, 0) - ToPart(0, 0)).Length < 1e-6 && other._partNormal.Dot(_partNormal) > 0.9999);
+
+    /// <summary>The slot of this face at the same place on another one (<see cref="SlotCopy"/>), or null with the reason.</summary>
+    public FaceSlot? CopyTo(SlotFace other, FaceSlot slot, out string? problem) => SlotCopy.To(slot, References, other.References,
+        other.Along.Dot(Along) < -0.5 ? -1 : 1, other.Height.Dot(Height) < -0.5 ? -1 : 1, out problem);
+
+    /// <summary>
+    /// Reads a selected flat face. The "along" direction is the drawing plane's direction lying in the face
+    /// when the face stands on the drawing plane (a busbar built from the route), otherwise the face's
+    /// longest straight edge. Which way it points is chosen so that ACROSS (along × normal) points up the SOLIDWORKS
+    /// screen as the face is picked (<paramref name="modelToView"/>: view pixels, y down): the upper edge is then the
+    /// long edge that looks higher. A face of <paramref name="keep"/> picked again keeps its directions instead,
+    /// so the slots on it stay where they are.
+    /// </summary>
+    private static SlotFace? Read(Face2 face, Component2? component, MathUtility math, string documentKey, Vec3? routePlaneNormal,
+        Func<Vec3, Vec3>? modelToView, IReadOnlyList<SlotFace> keep, out string error)
+    {
+        error = "";
         if (face.GetSurface() is not Surface surface || !surface.IsPlane()
             || ComValues.ToVec3(face.Normal) is not Vec3 rawNormal || rawNormal.Length < 1e-9)
         {
@@ -178,7 +221,7 @@ internal sealed class SlotFace
 
         // ACROSS up the screen (ALONG reversed with it), or as before on the same face picked again. Reversing both
         // leaves the middle and the extents as they are.
-        var reverse = keep is { } kept && (kept.Origin - origin).Length < 1e-6 && kept.Normal.Dot(normal) > 0.9999
+        var reverse = keep.FirstOrDefault(old => (old.Origin - origin).Length < 1e-6 && old.Normal.Dot(normal) > 0.9999) is { } kept
             ? kept.Height.Dot(height) < 0
             : modelToView is not null && modelToView(origin).Y < modelToView(origin + height * 0.01).Y; // view y runs down
         if (reverse)
@@ -281,7 +324,9 @@ internal sealed class SlotFace
     /// SOLIDWORKS Linear Pattern, so count and spacing stay editable; otherwise every cut-out goes into one sketch
     /// and one cut. Every sketch is fully defined (size, direction, and position from the references each slot
     /// chose: the bend corner or bar end, and the centre line or a long edge; <see cref="SlotSketch"/>). In an
-    /// assembly the cut is made in the busbar part, which is saved; the assembly is then rebuilt.
+    /// assembly the cut is made in the busbar part, which is saved. That is done in the background, in the part as the
+    /// assembly has it loaded, without a window; only if SOLIDWORKS does not manage it cleanly that way is it undone and
+    /// made in the part's window. The caller rebuilds the assembly.
     /// </summary>
     public SlotCutResult Cut(ISldWorks application, ModelDoc2 active, IReadOnlyList<FaceSlot> slots, double thicknessMm,
         bool usePattern)
@@ -291,72 +336,157 @@ internal sealed class SlotFace
             return new SlotCutResult([], "Place at least one slot first.");
         }
 
-        var part = active;
-        var assemblyTitle = active.GetTitle();
-        var closeAfter = false;
-        if (Component is Component2 component)
+        if (Component is not Component2 component)
         {
-            if (component.GetSuppression2() is (int)swComponentSuppressionState_e.swComponentLightweight
-                or (int)swComponentSuppressionState_e.swComponentFullyLightweight)
-            {
-                component.SetSuppression2((int)swComponentSuppressionState_e.swComponentFullyResolved);
-            }
-
-            if (component.GetModelDoc2() is not ModelDoc2 componentDoc)
-            {
-                return new SlotCutResult([], $"Could not open the part of {component.Name2}. Resolve the component and try again.");
-            }
-
-            part = componentDoc;
-            closeAfter = !part.Visible; // opened only for the cut: closed again afterwards
-            int errors = 0, warnings = 0;
-            var path = part.GetPathName();
-            if (!string.IsNullOrEmpty(path))
-            {
-                application.OpenDoc6(path, (int)swDocumentTypes_e.swDocPART, (int)swOpenDocOptions_e.swOpenDocOptions_Silent,
-                    "", ref errors, ref warnings);
-            }
-
-            application.ActivateDoc3(part.GetTitle(), false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref errors);
+            return CutInPart(application, active, slots, thicknessMm, usePattern, redraw: true);
         }
 
+        if (component.GetSuppression2() is (int)swComponentSuppressionState_e.swComponentLightweight
+            or (int)swComponentSuppressionState_e.swComponentFullyLightweight)
+        {
+            component.SetSuppression2((int)swComponentSuppressionState_e.swComponentFullyResolved);
+        }
+
+        if (component.GetModelDoc2() is not ModelDoc2 part)
+        {
+            return new SlotCutResult([], $"Could not open the part of {component.Name2}. Resolve the component and try again.");
+        }
+
+        if (part.SketchManager.ActiveSketch is not null)
+        {
+            return new SlotCutResult([], "Exit the active sketch in SOLIDWORKS, then try again.");
+        }
+
+        return CutInBackground(application, active, part, slots, thicknessMm, usePattern) is { } result
+            ? Saved(part, result)
+            : CutInWindow(application, active, part, slots, thicknessMm, usePattern);
+    }
+
+    /// <summary>
+    /// Cuts in the loaded part without opening or activating a window. Null when that did not come out cleanly and the
+    /// part is as it was before, so that it can be done in its window instead.
+    /// </summary>
+    private SlotCutResult? CutInBackground(ISldWorks application, ModelDoc2 assembly, ModelDoc2 part,
+        IReadOnlyList<FaceSlot> slots, double thicknessMm, bool usePattern)
+    {
+        var before = Features(part).Select(feature => feature.Name).ToHashSet();
+        if (before.Count == 0)
+        {
+            return null; // without the list of what was there, it could not be told what to undo
+        }
+
+        SlotCutResult result;
+        try
+        {
+            result = CutInPart(application, part, slots, thicknessMm, usePattern, redraw: part.Visible);
+            if (result.CutIds.Count == slots.Count && result.Problem is null)
+            {
+                return result;
+            }
+        }
+        catch (Exception exception) when (exception is COMException or InvalidCastException or InvalidOperationException)
+        {
+            result = new SlotCutResult([], "", $"SOLIDWORKS reported an error: {exception.Message}");
+        }
+
+        // A sketch may have been left open, here or (had SOLIDWORKS put it in the active document) in the assembly,
+        // where none was open before.
+        foreach (var document in new[] { part, assembly })
+        {
+            if (document.SketchManager.ActiveSketch is not null)
+            {
+                document.SketchManager.InsertSketch(true);
+            }
+        }
+
+        // What it did make goes: patterns, then cuts, then sketches (what depends on another first). Nothing else is
+        // touched, such as the cut list or flat pattern SOLIDWORKS keeps up to date itself.
+        static int UndoOrder(Feature feature) => feature.GetTypeName2() switch
+        {
+            "LPattern" => 0,
+            "Cut" or "ICE" => 1,
+            "ProfileFeature" => 2,
+            _ => -1,
+        };
+        while (Features(part).Where(feature => !before.Contains(feature.Name) && UndoOrder(feature) >= 0)
+                   .Reverse().MinBy(UndoOrder) is { } added)
+        {
+            if (!DeleteFeature(part, added))
+            {
+                // Not undone: never made a second time. Reported as it is.
+                return result with
+                {
+                    CutIds = slots.Select(slot => slot.Id).ToArray(),
+                    Problem = $"{result.Problem} The slots may be incomplete: check this busbar.".Trim(),
+                    Message = $"{result.Message} The slots may be incomplete: check this busbar.".Trim(),
+                };
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Cuts in the part's own window, which is closed again unless it was open already.</summary>
+    private SlotCutResult CutInWindow(ISldWorks application, ModelDoc2 assembly, ModelDoc2 part, IReadOnlyList<FaceSlot> slots,
+        double thicknessMm, bool usePattern)
+    {
+        var assemblyTitle = assembly.GetTitle();
+        var closeAfter = !part.Visible;
+        int errors = 0, warnings = 0;
+        var path = part.GetPathName();
+        if (!string.IsNullOrEmpty(path))
+        {
+            application.OpenDoc6(path, (int)swDocumentTypes_e.swDocPART, (int)swOpenDocOptions_e.swOpenDocOptions_Silent,
+                "", ref errors, ref warnings);
+        }
+
+        application.ActivateDoc3(part.GetTitle(), false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref errors);
         var partTitle = part.GetTitle();
         try
         {
-            var result = CutInPart(application, part, slots, thicknessMm, usePattern);
-            if (result.CutIds.Count > 0 && Component is not null && !string.IsNullOrEmpty(part.GetPathName()))
+            var result = CutInPart(application, part, slots, thicknessMm, usePattern, redraw: true);
+            if (result.CutIds.Count > 0)
             {
-                int errors = 0, warnings = 0;
-                var file = Path.GetFileName(part.GetPathName());
-                result = result with
-                {
-                    Message = result.Message + (part.Save3((int)swSaveAsOptions_e.swSaveAsOptions_Silent, ref errors, ref warnings)
-                        ? $" Saved {file}."
-                        : $" Could not save {file} (error {errors}): save it in SOLIDWORKS."),
-                };
+                result = Saved(part, result); // before its window closes
             }
 
             return result;
         }
         finally
         {
-            if (Component is not null)
+            if (closeAfter)
             {
-                if (closeAfter)
-                {
-                    application.CloseDoc(partTitle); // stays loaded in the assembly
-                }
-
-                var errors = 0;
-                application.ActivateDoc3(assemblyTitle, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref errors);
-                active.EditRebuild3();
-                active.GraphicsRedraw2();
+                application.CloseDoc(partTitle); // stays loaded in the assembly
             }
+
+            application.ActivateDoc3(assemblyTitle, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref errors);
         }
     }
 
+    /// <summary>Saves the part the slots were cut in, and adds how that went to the message.</summary>
+    private static SlotCutResult Saved(ModelDoc2 part, SlotCutResult result)
+    {
+        if (string.IsNullOrEmpty(part.GetPathName()))
+        {
+            return result;
+        }
+
+        int errors = 0, warnings = 0;
+        var file = Path.GetFileName(part.GetPathName());
+        if (part.Save3((int)swSaveAsOptions_e.swSaveAsOptions_Silent, ref errors, ref warnings))
+        {
+            return result with { Message = $"{result.Message} Saved {file}." };
+        }
+
+        var unsaved = $"Could not save {file} (error {errors}): save it in SOLIDWORKS.";
+        return result with { Message = $"{result.Message} {unsaved}", Problem = $"{result.Problem} {unsaved}".Trim() };
+    }
+
+    private static IEnumerable<Feature> Features(ModelDoc2 part) =>
+        ((part.FeatureManager.GetFeatures(false) as object[]) ?? []).OfType<Feature>();
+
     private SlotCutResult CutInPart(ISldWorks application, ModelDoc2 part, IReadOnlyList<FaceSlot> slots, double thicknessMm,
-        bool usePattern)
+        bool usePattern, bool redraw)
     {
         if (part.SketchManager.ActiveSketch is not null)
         {
@@ -372,7 +502,10 @@ internal sealed class SlotFace
         {
             part.SketchManager.AddToDB = false;
             part.ClearSelection2(true);
-            part.GraphicsRedraw2();
+            if (redraw)
+            {
+                part.GraphicsRedraw2();
+            }
         }
     }
 
@@ -465,7 +598,7 @@ internal sealed class SlotFace
             message += " " + string.Join(" ", notes);
         }
 
-        return new SlotCutResult(cutIds, message);
+        return new SlotCutResult(cutIds, message, notes.Count > 0 ? string.Join(" ", notes) : null);
     }
 
     /// <summary>

@@ -162,6 +162,9 @@ public sealed record SlotFaceInfo(string Name, double HalfLengthMm, double HalfH
     public double[]? ScreenAcross { get; init; }
 }
 
+/// <summary>Another selected face that gets the same slots, for the dashboard's list.</summary>
+public sealed record SlotOtherFace(int Id, string Name);
+
 /// <summary>A loop of the slot face as (u, v) mm pairs: u0, v0, u1, v1, … (Outer: the face's outline, else a hole).</summary>
 public sealed record SlotFaceLoop(bool Outer, double[] Points);
 

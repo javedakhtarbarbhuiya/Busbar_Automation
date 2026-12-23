@@ -220,6 +220,7 @@ public sealed class MainForm : Form
             slots = _routeTracker.DescribeSlots(),
             slotFace = _routeTracker.SlotFaceName,
             slotFaceInfo = _routeTracker.SlotFaceInfo,
+            slotOtherFaces = _routeTracker.OtherSlotFaces,
             slotHover = _routeTracker.DescribeSlotHover(),
             slotCardMeasure = _routeTracker.SlotCardMeasure,
             selectedSlotId = _routeTracker.SelectedSlotId,
@@ -422,6 +423,9 @@ public sealed class MainForm : Form
             "applySlotsToAll" => tracker.ApplySlotDefaultsToAll,
             "useSlotFace" => tracker.UseSelectedSlotFace,
             "releaseSlotFace" => tracker.ReleaseSlotFace,
+            "addSlotFaces" => tracker.AddSelectedSlotFaces,
+            "removeSlotFace" when root.TryGetProperty("id", out var removeFace) && removeFace.TryGetInt32(out var removeFaceId)
+                => () => tracker.RemoveSlotFace(removeFaceId),
             "cutSlots" => tracker.CutSlots,
             "removeSlot" when root.TryGetProperty("id", out var removeSlot) && removeSlot.TryGetInt32(out var removeSlotId)
                 => () => tracker.RemoveSlot(removeSlotId),

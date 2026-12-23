@@ -102,6 +102,7 @@
     }
     .card:hover { border-color: var(--line-2); }
     .card + .card { margin-top: 10px; }
+    .card .card { margin: 0 0 10px; padding: 10px 12px; border-radius: 10px; background: rgba(6, 12, 22, .35); box-shadow: none; backdrop-filter: none; }
 
     /* ---------- Buttons & inputs ---------- */
     select, button, input[type=number], input[type=text] {
@@ -467,7 +468,7 @@
               </div>
               <p class="hint">Press <kbd>Num 7</kbd>, select a flat face or a reference plane (Front, Top, Right…) in SOLIDWORKS — clicks place no points — then press <kbd>Num 7</kbd> again to confirm. Your next click places the first point. Or select it first and press <b>Use selected</b>.</p>
             </div>
-            <div class="card">
+            <div class="card" id="referenceCard"><!-- shown on the Setup and Slots tabs: see setTab -->
               <h3>Reference geometry</h3>
               <p class="plane-status" id="refStatus">No references</p>
               <div class="btn-row">
@@ -478,7 +479,7 @@
               </div>
               <label class="switch" style="margin-top:6px"><input type="checkbox" id="snapToReferences" checked> Snap to references</label>
               <div id="refList" class="ref-list"></div>
-              <p class="hint"><kbd>Num +</kbd> starts reference mode (no points placed). Select vertices, edges, axes, points or sketch entities (Ctrl for several) and press <b>ADD</b> (<kbd>Num Enter</kbd>) — repeat for as many groups as you need. <kbd>Num +</kbd> = Done. While drawing, the cursor snaps onto them and tracks their alignment. A hole's centre (round, square, rectangular or slot) is added automatically, shown green.</p>
+              <p class="hint"><kbd>Num +</kbd> starts reference mode (no points placed). Select vertices, edges, axes, points or sketch entities (Ctrl for several) and press <b>ADD</b> (<kbd>Num Enter</kbd>) — repeat for as many groups as you need. <kbd>Num +</kbd> = Done. While drawing, the cursor snaps onto them and tracks their alignment. A hole's centre (round, square, rectangular or slot) is added automatically, shown green. This card is on both the <b>Setup</b> and <b>Slots</b> tabs; <b>Done</b> or <b>Cancel</b> returns to placing slots if you were.</p>
             </div>
           </div>
 
@@ -579,8 +580,14 @@
                 <button id="slotMode" class="primary"><span id="slotModeLabel">Use selected face</span> <kbd>Num /</kbd></button>
                 <button id="cutSlots" class="primary">Cut slots</button>
                 <button id="clearSlots">Clear slots</button>
+                <button id="addSlotFaces" title="Select more busbar faces in SOLIDWORKS (Ctrl+click), then press this: they get the same slots">+ Add selected faces</button>
                 <button id="releaseSlotFace">Release face</button>
               </div>
+              <div id="slotFaces" hidden>
+                <h4 class="card-sub" id="slotFacesTitle">Same slots also in</h4>
+                <div id="slotFaceList" class="ref-list" style="margin:0 0 10px"></div>
+              </div>
+              <div id="slotReferences"></div>
               <p class="slot-editing" id="slotEditing">Settings for new slots</p>
               <div class="form">
                 <label class="full" title="Shape of the cut-out">Shape
@@ -647,7 +654,7 @@
               </div>
               <button id="applySlotsToAll" class="small" title="Give every placed slot the shape, size, direction, references and pattern above">Apply to all slots</button>
               <div id="slotList" class="ref-list"></div>
-              <p class="hint">1. In SOLIDWORKS, select a flat face of the busbar. 2. Press <b>Use selected face</b> (<kbd>Num /</kbd>): the face is outlined in blue, with <b>ALONG</b> and <b>ACROSS</b> arrows. 3. Click on the face to place a slot, anywhere along the bar and up / down its height (it snaps to reference geometry such as bolt-hole edges and hole centres, onto the dotted centre line when near it, otherwise to the length step); a green preview shows it with its pattern. The new slot is selected (amber), so the card edits it: set its shape, size, pattern and <b>Position measured from</b>, and type its exact distances there to move it. With no slot selected, type the distances and press <b>Add slot at these distances</b> instead of clicking. With a pattern, <b>Flip direction</b> sends the copies the other way. The <b>Slots</b> view and the red lines in SOLIDWORKS show what it is measured from. Click a slot in the list to edit it again, or click it once more to stop. <kbd>Num /</kbd> or <kbd>Esc</kbd> stops placing. 4. Press <b>Cut slots</b>: each slot becomes a fully defined sketch and a cut, plus a <b>Linear Pattern</b> for its copies, all editable in SOLIDWORKS. <b>⇄</b> turns a slot along / across, <b>✕</b> removes it; <b>⚠</b> means it runs off the face or its copies overlap.</p>
+              <p class="hint"><b>Several busbars at once:</b> Ctrl+click a face on each one, then <b>Use selected face</b> (or <b>+ Add selected faces</b> later). Place the slots on the face with the arrows; the others show the same slots, at the same distances from their own bend corner and edges, and <b>Cut slots</b> cuts them all. 1. In SOLIDWORKS, select a flat face of the busbar. 2. Press <b>Use selected face</b> (<kbd>Num /</kbd>): the face is outlined in blue, with <b>ALONG</b> and <b>ACROSS</b> arrows. 3. Click on the face to place a slot, anywhere along the bar and up / down its height (it snaps to reference geometry such as bolt-hole edges and hole centres, onto the dotted centre line when near it, otherwise to the length step); a green preview shows it with its pattern. The new slot is selected (amber), so the card edits it: set its shape, size, pattern and <b>Position measured from</b>, and type its exact distances there to move it. With no slot selected, type the distances and press <b>Add slot at these distances</b> instead of clicking. With a pattern, <b>Flip direction</b> sends the copies the other way. The <b>Slots</b> view and the red lines in SOLIDWORKS show what it is measured from. Click a slot in the list to edit it again, or click it once more to stop. <kbd>Num /</kbd> or <kbd>Esc</kbd> stops placing. 4. Press <b>Cut slots</b>: each slot becomes a fully defined sketch and a cut, plus a <b>Linear Pattern</b> for its copies, all editable in SOLIDWORKS. <b>⇄</b> turns a slot along / across, <b>✕</b> removes it; <b>⚠</b> means it runs off the face or its copies overlap.</p>
             </div>
           </div>
 
@@ -842,6 +849,10 @@
         if (!TAB_ORDER.includes(tab)) tab = 'setup';
         tabs.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
         document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('on', p.dataset.tab === tab));
+        // One Reference geometry card, on the tab where it is needed: Slots (under the face buttons), else Setup.
+        const home = tab === 'slots' ? document.getElementById('slotReferences') : document.querySelector('.tab-panel[data-tab="setup"]');
+        const references = document.getElementById('referenceCard');
+        if (references.parentElement !== home) home.append(references);
         moveThumb(tabs);
         tabScroll.scrollTop = 0;
         store.set('tab', tab);
@@ -902,7 +913,7 @@
       // ---- Activity LEDs: on from when the app reports SOLIDWORKS busy until it reports it done.
       const ACTIVITY_NAMES = {
         createBusbar: 'Creating busbar', createAllBusbars: 'Creating all busbars', createSketch: 'Creating 3D sketch', cutSlots: 'Cutting slots',
-        slotMode: 'Reading slot face', useSlotFace: 'Reading slot face', releaseSlotFace: 'Releasing face', clearSlots: 'Clearing slots',
+        slotMode: 'Reading slot face', useSlotFace: 'Reading slot face', releaseSlotFace: 'Releasing face', addSlotFaces: 'Reading faces', removeSlotFace: 'Removing face', clearSlots: 'Clearing slots',
         applySlotsToAll: 'Updating slots', slotPosition: 'Moving slot', addSlotAt: 'Adding slot', removeSlot: 'Removing slot', flipSlot: 'Turning slot', selectSlot: 'Selecting slot',
         pickPlane: 'Picking plane', useSelectedPlane: 'Reading plane', releasePlane: 'Releasing plane', planeOffset: 'Offsetting plane',
         pickReferences: 'Reference mode', addReferences: 'Adding references', removeReference: 'Removing reference', clearReferences: 'Clearing references',
@@ -1128,6 +1139,32 @@
         row.append(partNo, summary, remove);
         list.appendChild(row);
       });
+    }
+
+    // Other faces that get the same slots: ✕ takes one out.
+    let lastSlotFacesKey = '';
+    document.getElementById('slotFaceList').addEventListener('click', event => {
+      const remove = event.target.closest('button[data-face]');
+      if (remove) send({ command: 'removeSlotFace', id: Number(remove.dataset.face) });
+    });
+    function renderSlotFaces(faces) {
+      const key = JSON.stringify(faces);
+      if (key === lastSlotFacesKey) return;
+      lastSlotFacesKey = key;
+      document.getElementById('slotFaces').hidden = !faces.length;
+      document.getElementById('slotFacesTitle').textContent = `Same slots also in ${faces.length} face${faces.length === 1 ? '' : 's'}`;
+      document.getElementById('slotFaceList').replaceChildren(...faces.map(face => {
+        const row = document.createElement('div');
+        row.className = 'ref-row';
+        const name = document.createElement('span');
+        name.textContent = face.name;
+        const remove = document.createElement('button');
+        remove.textContent = '✕';
+        remove.title = 'Do not cut the slots in this face';
+        remove.dataset.face = face.id;
+        row.append(name, remove);
+        return row;
+      }));
     }
 
     // Slots: click a row to edit that slot in the card (again to stop), ⇄ along/across, ✕ remove.
@@ -1506,7 +1543,7 @@
     });
     fillLengthSteps(0);
     ['flipThickness', 'flipWidth'].forEach(id => document.getElementById(id).addEventListener('click', () => send({ command: id })));
-    ['undo', 'pause', 'finish', 'continue', 'clear', 'pickPlane', 'cancelPick', 'useSelectedPlane', 'releasePlane', 'pickReferences', 'addReferences', 'cancelReferences', 'clearReferences', 'togglePlacing', 'createSketch', 'createBusbar', 'newProfile', 'createAllBusbars', 'slotMode', 'cutSlots', 'clearSlots', 'releaseSlotFace', 'applySlotsToAll'].forEach(id =>
+    ['undo', 'pause', 'finish', 'continue', 'clear', 'pickPlane', 'cancelPick', 'useSelectedPlane', 'releasePlane', 'pickReferences', 'addReferences', 'cancelReferences', 'clearReferences', 'togglePlacing', 'createSketch', 'createBusbar', 'newProfile', 'createAllBusbars', 'slotMode', 'cutSlots', 'clearSlots', 'releaseSlotFace', 'addSlotFaces', 'applySlotsToAll'].forEach(id =>
       document.getElementById(id).addEventListener('click', () => send({ command: id })));
     const editButton = document.getElementById('editMode');
     editButton.addEventListener('click', () => send({ command: 'editMode', enabled: !latestData?.editMode }));
@@ -1671,11 +1708,15 @@
       document.getElementById('clearSlots').disabled = !slotCount;
       document.getElementById('applySlotsToAll').disabled = !slotCount;
       document.getElementById('releaseSlotFace').disabled = !data?.slotFace;
+      document.getElementById('addSlotFaces').disabled = !data?.slotFace;
+      const otherFaces = data?.slotOtherFaces ?? [];
+      renderSlotFaces(otherFaces);
+      const more = otherFaces.length ? ` and ${otherFaces.length} more` : '';
       const slotStatus = document.getElementById('slotStatus');
       slotStatus.className = 'plane-status' + (placingSlots ? ' picking' : data?.slotFace ? ' locked' : '');
       slotStatus.textContent = !data?.slotFace ? 'No face — select a flat face of the busbar in SOLIDWORKS, then Use selected face'
-        : placingSlots ? `Placing on the ${data.slotFace} — click on it. ${slotCount} slot(s). Num / = done`
-        : `${data.slotFace}: ${slotCount} slot(s) placed` + (slotCount ? ' — press Cut slots' : ' — Use selected face (Num /) to place more');
+        : placingSlots ? `Placing on the ${data.slotFace}${more} — click on the face with the arrows. ${slotCount} slot(s). Num / = done`
+        : `${data.slotFace}${more}: ${slotCount} slot(s) placed` + (slotCount ? ' — press Cut slots' : ' — Use selected face (Num /) to place more');
       const editedSlot = (data?.slots ?? []).find(slot => slot.selected);
       const slotEditing = document.getElementById('slotEditing');
       slotEditing.className = 'slot-editing' + (editedSlot ? ' active' : '');

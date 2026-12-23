@@ -178,6 +178,7 @@ public sealed class SolidWorksModelRouteTracker
     private bool _pickingReferences;
     private bool _confirmReferencesRequested;
     private bool _resumeAfterReferencePick;
+    private bool _resumeSlotsAfterReferencePick; // slots were being placed when reference mode started
     private ReferenceSnap? _snap;
     private bool _placingPoints; // Num * : off by default (clicks only select); turn on to place route points
     private bool _addReferencesRequested;
@@ -195,6 +196,9 @@ public sealed class SolidWorksModelRouteTracker
     private Vec2? _dragMarker; // route point being dragged in the SOLIDWORKS view (for the snap marker)
     private Vec3? _firstPointMarker; // where the first point would snap while hovering (model space)
     private SlotFace? _slotFace;           // the busbar face slots are placed on (selected in SOLIDWORKS)
+    private readonly List<(int Id, SlotFace Face)> _otherSlotFaces = []; // more selected faces: they get the same slots
+    private int _nextSlotFaceId = 1;
+    private bool _addSlotFacesRequested;   // "Add faces": read the selection on the next update
     private readonly List<FaceSlot> _slots = []; // slots placed on that face, not cut yet
     private readonly Dictionary<int, long> _slotChecksDue = []; // moved slots: when to check they fit (ms, _slotClock)
     private readonly System.Diagnostics.Stopwatch _slotClock = System.Diagnostics.Stopwatch.StartNew();
@@ -219,6 +223,7 @@ public sealed class SolidWorksModelRouteTracker
         if (enabled)
         {
             _placingSlots = false;
+            _resumeSlotsAfterReferencePick = false;
             Pause();
         }
         _notice = enabled
@@ -295,6 +300,7 @@ public sealed class SolidWorksModelRouteTracker
         _confirmReferencesRequested = false;
         _addReferencesRequested = false;
         _resumeAfterReferencePick = false;
+        _resumeSlotsAfterReferencePick = false;
     }
 
     /// <summary>All profiles for the dashboard (the active one with its current points).</summary>
@@ -484,6 +490,29 @@ public sealed class SolidWorksModelRouteTracker
     /// <summary>"Use selected face": the face selected in SOLIDWORKS becomes the slot face.</summary>
     public void UseSelectedSlotFace() => _useSlotFaceRequested = true;
 
+    /// <summary>"Add faces": the faces selected in SOLIDWORKS get the same slots as the slot face.</summary>
+    public void AddSelectedSlotFaces() => _addSlotFacesRequested = true;
+
+    /// <summary>The other faces that get the same slots, for the dashboard.</summary>
+    public SlotOtherFace[] OtherSlotFaces => _otherSlotFaces.Select(other => new SlotOtherFace(other.Id, other.Face.Name)).ToArray();
+
+    public void RemoveSlotFace(int id)
+    {
+        if (_otherSlotFaces.RemoveAll(other => other.Id == id) > 0)
+        {
+            RecheckSlots();
+            _notice = $"Face removed. The slots will be cut in {1 + _otherSlotFaces.Count} face(s).";
+        }
+    }
+
+    private void RecheckSlots()
+    {
+        for (var i = 0; i < _slots.Count; i++)
+        {
+            _slots[i] = Checked(_slots[i]);
+        }
+    }
+
     /// <summary>
     /// Slot placing: clicks on the slot face add slots instead of route points. Drawing pauses and plane /
     /// reference selection and edit mode end.
@@ -496,6 +525,7 @@ public sealed class SolidWorksModelRouteTracker
             if (_placingSlots)
             {
                 _placingSlots = false;
+                _resumeSlotsAfterReferencePick = false;
                 _notice = _slots.Count > 0
                     ? $"Slot placing OFF. {_slots.Count} slot(s) ready: press Cut slots."
                     : "Slot placing OFF.";
@@ -516,6 +546,7 @@ public sealed class SolidWorksModelRouteTracker
         }
 
         CancelPlanePicking();
+        _resumeSlotsAfterReferencePick = false; // on now
         if (_pickingReferences)
         {
             CancelReferencePicking();
@@ -531,9 +562,11 @@ public sealed class SolidWorksModelRouteTracker
     {
         var hadFace = _slotFace is not null;
         _slotFace = null;
+        _otherSlotFaces.Clear();
         _slots.Clear();
         _selectedSlotId = null;
         _placingSlots = false;
+        _resumeSlotsAfterReferencePick = false;
         _slotHover = null;
         if (hadFace)
         {
@@ -728,7 +761,7 @@ public sealed class SolidWorksModelRouteTracker
     /// <summary>
     /// "Cut slots": cuts every placed slot through the bar (in the busbar part when in an assembly): each as a
     /// fully defined sketch plus a SOLIDWORKS linear pattern, or all in one sketch and cut. The face is released
-    /// once every slot is cut.
+    /// once every slot is cut. With several faces the same slots are cut in each of them.
     /// </summary>
     public void CutSlots()
     {
@@ -754,11 +787,19 @@ public sealed class SolidWorksModelRouteTracker
             }
 
             _placingSlots = false;
+            _resumeSlotsAfterReferencePick = false;
             _slotHover = null;
+            if (_otherSlotFaces.Count > 0)
+            {
+                CutSlotsInAllFaces(application, active, face);
+                return;
+            }
+
             var result = face.Cut(application, active, _slots, Busbar.ThicknessMm, usePattern: true); // always one slot + a Linear Pattern
             _notice = result.Message;
             if (result.CutIds.Count > 0)
             {
+                ShowCuts(active);
                 _slots.RemoveAll(slot => result.CutIds.Contains(slot.Id));
                 _selectedSlotId = null;
                 if (_slots.Count == 0)
@@ -774,6 +815,99 @@ public sealed class SolidWorksModelRouteTracker
         catch (InvalidCastException ex)
         {
             _notice = $"Unexpected SOLIDWORKS object: {ex.Message}";
+        }
+    }
+
+    /// <summary>The assembly takes over the changed busbar parts.</summary>
+    private static void ShowCuts(ModelDoc2 active)
+    {
+        if (active is AssemblyDoc)
+        {
+            active.EditRebuild3();
+            active.GraphicsRedraw2();
+        }
+    }
+
+    /// <summary>
+    /// Cuts the slots in the slot face and in every other selected face. A face where something goes wrong does not
+    /// stop the rest. Faces where nothing was cut stay selected with their slots, so Cut slots can be tried again
+    /// without cutting the finished ones twice.
+    /// </summary>
+    private void CutSlotsInAllFaces(ISldWorks application, ModelDoc2 active, SlotFace first)
+    {
+        var problems = new List<string>();
+        var jobs = new List<(int Id, SlotFace Face, List<FaceSlot> Slots)> { (0, first, _slots.ToList()) };
+        foreach (var (id, other) in _otherSlotFaces)
+        {
+            var copies = new List<FaceSlot>();
+            for (var i = 0; i < _slots.Count; i++)
+            {
+                if (first.CopyTo(other, _slots[i], out var problem) is { } copy)
+                {
+                    copies.Add(copy);
+                }
+                else
+                {
+                    problems.Add($"{other.Name}: {SlotName(i)} was not cut, {problem}.");
+                }
+            }
+
+            jobs.Add((id, other, copies));
+        }
+
+        var left = new List<(int Id, SlotFace Face, List<FaceSlot> Slots)>();
+        var slotsCut = 0;
+        foreach (var job in jobs)
+        {
+            SlotCutResult result;
+            try
+            {
+                result = job.Slots.Count == 0
+                    ? new SlotCutResult([], "")
+                    : job.Face.Cut(application, active, job.Slots, Busbar.ThicknessMm, usePattern: true);
+            }
+            catch (Exception ex) when (ex is COMException or InvalidCastException or InvalidOperationException)
+            {
+                // Part of it may have been cut: not offered again, so nothing is cut twice.
+                problems.Add($"{job.Face.Name}: SOLIDWORKS reported an error ({ex.Message}). Check this busbar.");
+                continue;
+            }
+
+            slotsCut += result.CutIds.Count;
+            if (result.CutIds.Count == 0)
+            {
+                left.Add(job);
+            }
+
+            var note = result.CutIds.Count == 0 ? result.Problem ?? result.Message : result.Problem;
+            if (!string.IsNullOrEmpty(note))
+            {
+                problems.Add($"{job.Face.Name}: {note}");
+            }
+        }
+
+        ShowCuts(active); // once for all of them
+        var retry = left.Where(job => job.Slots.Count > 0).ToList();
+        _notice = $"Cut {slotsCut} slot(s) in {jobs.Count - left.Count} of {jobs.Count} faces, each with its pattern."
+                  + (problems.Count > 0 ? $" {string.Join(" ", problems)}" : "")
+                  + (retry.Count > 0 ? $" {retry.Count} face(s) without slots stay selected." : "");
+
+        // Nothing was cut anywhere: everything stays as it was.
+        if (left.Count == jobs.Count)
+        {
+            return;
+        }
+
+        _slots.Clear();
+        _otherSlotFaces.Clear();
+        _selectedSlotId = null;
+        _slotFace = retry.Count > 0 ? retry[0].Face : null; // cut faces have changed; select them again for more slots
+        if (retry.Count > 0)
+        {
+            _slots.AddRange(retry[0].Slots);
+            _otherSlotFaces.AddRange(retry.Skip(1).Select(job => (job.Id > 0 ? job.Id : _nextSlotFaceId++, job.Face)));
+            RecheckSlots();
+            SortSlots();
         }
     }
 
@@ -873,8 +1007,9 @@ public sealed class SolidWorksModelRouteTracker
     };
 
     /// <summary>
-    /// Reads the selected face (Num / or Use selected face) and starts placing slots on it. The dashboard's slot view
-    /// shows the face turned as it looks in SOLIDWORKS now.
+    /// Reads the selected faces (Num / or Use selected face) and starts placing slots on it. The dashboard's slot view
+    /// shows the face turned as it looks in SOLIDWORKS now. With several faces, slots are placed on the one that
+    /// already has them, else the last selected, and the others get the same slots.
     /// </summary>
     private void LockSlotFace(ModelDoc2 model, ViewProjection projection)
     {
@@ -888,17 +1023,17 @@ public sealed class SolidWorksModelRouteTracker
 
         // ACROSS up the screen as it is now (upper edge = the one that looks higher), unless this is the face the
         // slots are already on: that keeps its directions.
-        var face = SlotFace.FromSelection(model, projection.Math, _documentKey ?? "", _plane?.Normal, projection.ModelToView,
-            _slots.Count > 0 ? _slotFace : null, out var error);
-        if (face is null)
+        var old = _slotFace;
+        var faces = SlotFace.AllFromSelection(model, projection.Math, _documentKey ?? "", _plane?.Normal, projection.ModelToView,
+            _slots.Count > 0 && old is not null ? [old] : [], out var ignored, out var repeated, out var error);
+        if (faces is null)
         {
             _notice = error;
             return;
         }
 
-        face.NoteScreenDirections(projection.ModelToView);
-
-        var same = _slotFace is { } old && (old.Origin - face.Origin).Length < 1e-6 && old.Normal.Dot(face.Normal) > 0.9999;
+        var face = old is null ? faces[0] : faces.FirstOrDefault(old.IsSamePlace) ?? faces[0];
+        var same = old is not null && old.IsSamePlace(face);
         var dropped = same ? 0 : _slots.Count;
         if (!same)
         {
@@ -906,12 +1041,62 @@ public sealed class SolidWorksModelRouteTracker
             _selectedSlotId = null;
         }
 
+        foreach (var each in faces)
+        {
+            each.NoteScreenDirections(projection.ModelToView);
+        }
+
         _slotFace = face;
+        _otherSlotFaces.Clear();
+        _otherSlotFaces.AddRange(faces.Where(other => other != face).Select(other => (_nextSlotFaceId++, other)));
+        RecheckSlots();
         model.ClearSelection2(true);
         SetSlotMode(true);
         _notice = $"Placing slots on the {face.Name}"
-                  + (dropped > 0 ? $" ({dropped} slot(s) on the previous face were discarded)" : "") + ".";
+                  + (_otherSlotFaces.Count > 0 ? $" (the one with the arrows); {_otherSlotFaces.Count} more face(s) get the same slots" : "")
+                  + (dropped > 0 ? $" ({dropped} slot(s) on the previous face were discarded)" : "") + "."
+                  + SelectionNote(ignored, repeated);
     }
+
+    /// <summary>"Add faces": the selected faces get the same slots too; the slot face and its slots stay.</summary>
+    private void AddSlotFaces(ModelDoc2 model, ViewProjection projection)
+    {
+        if (_slotFace is not { } main)
+        {
+            LockSlotFace(model, projection);
+            return;
+        }
+
+        var faces = SlotFace.AllFromSelection(model, projection.Math, _documentKey ?? "", _plane?.Normal, projection.ModelToView,
+            [], out var ignored, out var repeated, out var error);
+        if (faces is null)
+        {
+            _notice = error;
+            return;
+        }
+
+        var added = 0;
+        foreach (var face in faces)
+        {
+            if (main.IsSameCut(face) || _otherSlotFaces.Any(other => other.Face.IsSameCut(face)))
+            {
+                repeated++;
+                continue;
+            }
+
+            face.NoteScreenDirections(projection.ModelToView);
+            _otherSlotFaces.Add((_nextSlotFaceId++, face));
+            added++;
+        }
+
+        RecheckSlots();
+        model.ClearSelection2(true);
+        _notice = $"Added {added} face(s): the slots will be cut in {1 + _otherSlotFaces.Count} face(s)." + SelectionNote(ignored, repeated);
+    }
+
+    private static string SelectionNote(int ignored, int repeated) =>
+        (repeated > 0 ? $" {repeated} left out: already selected, or another copy of the same part (cutting one changes every copy)." : "")
+        + (ignored > 0 ? $" {ignored} selected item(s) ignored: not a flat face." : "");
 
     /// <summary>
     /// The face position (mm from the middle of the face) under the cursor, along the bar and across its height:
@@ -1021,7 +1206,23 @@ public sealed class SolidWorksModelRouteTracker
                && Near(a.SpacingAlongMm, b.SpacingAlongMm) && Near(a.SpacingAcrossMm, b.SpacingAcrossMm);
     }
 
-    private FaceSlot Checked(FaceSlot slot) => slot with { Warning = _slotFace?.Check(slot) };
+    /// <summary>The slot with why it does not fit, if so, on the slot face or on any other face that gets it.</summary>
+    private FaceSlot Checked(FaceSlot slot)
+    {
+        var warning = _slotFace?.Check(slot);
+        foreach (var (_, other) in _otherSlotFaces)
+        {
+            if (warning is not null || _slotFace is null)
+            {
+                break;
+            }
+
+            var problem = _slotFace.CopyTo(other, slot, out var reason) is { } copy ? other.Check(copy) : reason;
+            warning = problem is null ? null : $"on the {other.Name}, {problem}";
+        }
+
+        return slot with { Warning = warning };
+    }
 
     private void SortSlots() => _slots.Sort((a, b) => a.U != b.U ? a.U.CompareTo(b.U) : a.V.CompareTo(b.V));
 
@@ -1069,18 +1270,30 @@ public sealed class SolidWorksModelRouteTracker
             return ([], null, null, null, false, null);
         }
 
-        PointF[][] Outlines(FaceSlot slot) => SlotGeometry.FaceOutlines(slot, 6)
-            .Select(outline => outline.Select(p => projection.Normalize(face.ToModel(p.U, p.V))).ToArray())
+        PointF[][] OutlinesOn(SlotFace on, FaceSlot slot) => SlotGeometry.FaceOutlines(slot, 6)
+            .Select(outline => outline.Select(p => projection.Normalize(on.ToModel(p.U, p.V))).ToArray())
             .ToArray();
+        PointF[][] Outlines(FaceSlot slot) => OutlinesOn(face, slot);
 
         var slots = _slots.Select((slot, index) =>
         {
             var seed = SlotGeometry.Instances(slot)[0];
             return new SlotOverlay(slot.Id, SlotName(index), projection.Normalize(face.ToModel(seed.U, seed.V)),
                 Outlines(slot), slot.Warning is not null, slot.Id == _selectedSlotId);
-        }).ToArray();
+        }).Concat(_otherSlotFaces.SelectMany(other => _slots.Select((slot, index) =>
+        {
+            // The same slots on the other faces.
+            if (face.CopyTo(other.Face, slot, out _) is not { } copy)
+            {
+                return null;
+            }
 
-        var edges = face.Edges.Select(edge => new[] { projection.Normalize(edge.A), projection.Normalize(edge.B) }).ToArray();
+            var seed = SlotGeometry.Instances(copy)[0];
+            return new SlotOverlay(slot.Id, SlotName(index), projection.Normalize(other.Face.ToModel(seed.U, seed.V)),
+                OutlinesOn(other.Face, copy), slot.Warning is not null, slot.Id == _selectedSlotId);
+        })).OfType<SlotOverlay>()).ToArray();
+
+        var edges = face.Edges.Concat(_otherSlotFaces.SelectMany(other => other.Face.Edges)).Select(edge => new[] { projection.Normalize(edge.A), projection.Normalize(edge.B) }).ToArray();
         var origin = projection.Normalize(face.Origin);
         var faceOverlay = new SlotFaceOverlay(edges,
             [origin, projection.Normalize(face.ToModel(Math.Max(5, face.HalfLengthMm * 0.5), 0))],
@@ -1093,7 +1306,9 @@ public sealed class SolidWorksModelRouteTracker
         }
 
         var hoverSlot = NewSlot(0, hover.U, hover.V);
-        return (slots, faceOverlay, projection.Normalize(face.ToModel(hover.U, hover.V)), Outlines(hoverSlot),
+        return (slots, faceOverlay, projection.Normalize(face.ToModel(hover.U, hover.V)),
+            [.. Outlines(hoverSlot), .. _otherSlotFaces.SelectMany(other =>
+                face.CopyTo(other.Face, hoverSlot, out _) is { } copy ? OutlinesOn(other.Face, copy) : [])],
             Math.Abs(hover.V) < 1e-9, HoverLabel(hoverSlot));
     }
 
@@ -1437,6 +1652,7 @@ public sealed class SolidWorksModelRouteTracker
         }
 
         _placingSlots = false;
+        _resumeSlotsAfterReferencePick = false;
         _slotHover = null;
 
         if (_pickingReferences)
@@ -1528,6 +1744,7 @@ public sealed class SolidWorksModelRouteTracker
         }
 
         CancelPlanePicking();
+        _resumeSlotsAfterReferencePick = _placingSlots;
         _placingSlots = false;
         _pickingReferences = true;
         _resumeAfterReferencePick = _drawing;
@@ -1544,6 +1761,21 @@ public sealed class SolidWorksModelRouteTracker
         {
             Continue();
         }
+
+        ResumeSlotPlacing();
+    }
+
+    /// <summary>After reference mode: back to placing slots if that was going on (keeps the message shown).</summary>
+    private void ResumeSlotPlacing()
+    {
+        if (_resumeSlotsAfterReferencePick && _slotFace is not null)
+        {
+            var notice = _notice;
+            SetSlotMode(true);
+            _notice = notice;
+        }
+
+        _resumeSlotsAfterReferencePick = false;
     }
 
     /// <summary>Num − : forget all construction references.</summary>
@@ -1708,6 +1940,8 @@ public sealed class SolidWorksModelRouteTracker
                 {
                     Continue();
                 }
+
+                ResumeSlotPlacing();
             }
 
             if (_confirmPickRequested)
@@ -1723,6 +1957,12 @@ public sealed class SolidWorksModelRouteTracker
             {
                 _useSelectionRequested = false;
                 LockPlaneFromSelection(model, projection, viewWidth / 2, viewHeight / 2);
+            }
+
+            if (_addSlotFacesRequested)
+            {
+                _addSlotFacesRequested = false;
+                AddSlotFaces(model, projection);
             }
 
             if (_useSlotFaceRequested)
@@ -1866,6 +2106,7 @@ public sealed class SolidWorksModelRouteTracker
 
         _pickingPlane = true;
         _placingSlots = false;
+        _resumeSlotsAfterReferencePick = false;
         _pickSelectionName = null;
         _notice = null;
         Pause();
