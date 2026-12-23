@@ -59,7 +59,7 @@ public sealed record ModelRouteFrame(
 public sealed record ProfileOverlay(int Id, string Name, PointF[] Points);
 
 /// <summary>What the dashboard lists for each profile.</summary>
-public sealed record ProfileInfo(int Id, string Name, int Segments, double TotalLengthMm, bool Active);
+public sealed record ProfileInfo(int Id, string Name, string PartNo, int Segments, double TotalLengthMm, bool Active);
 
 /// <summary>
 /// An overall extent of the route along the drawing plane's horizontal (H) or vertical (V) axis, drawn as a
@@ -145,7 +145,10 @@ public sealed class SolidWorksModelRouteTracker
     private sealed class RouteProfile(int id, string name)
     {
         public int Id => id;
-        public string Name { get; set; } = name;
+        /// <summary>Part number: the file name of the busbar built from this profile. Empty until it is typed.</summary>
+        public string PartNo { get; set; } = "";
+        /// <summary>What the profile is called on screen: its part number, or "Profile n" while it has none.</summary>
+        public string Name => PartNo.Length > 0 ? PartNo : name;
         public List<Vec2> Points { get; set; } = [];
         public RoutePlane? Plane { get; set; }
         public string? PlaneName { get; set; }
@@ -304,7 +307,7 @@ public sealed class SolidWorksModelRouteTracker
             length += (points[i] - points[i - 1]).Length;
         }
 
-        return new ProfileInfo(p.Id, p.Name, Math.Max(0, points.Count - 1), length * 1000, p.Id == _activeProfileId);
+        return new ProfileInfo(p.Id, p.Name, p.PartNo, Math.Max(0, points.Count - 1), length * 1000, p.Id == _activeProfileId);
     }).ToArray();
 
     /// <summary>
@@ -350,15 +353,39 @@ public sealed class SolidWorksModelRouteTracker
         _notice = $"{profile.Name} is active. Continue (Num 3) extends it, Edit route points changes it.";
     }
 
-    public void RenameProfile(int id, string name)
+    /// <summary>Sets a profile's part number (empty removes it). It must be usable as a file name, and not used twice.</summary>
+    public void SetPartNo(int id, string partNo)
     {
-        name = name.Trim();
-        if (name.Length is 0 or > 60 || _profiles.FirstOrDefault(p => p.Id == id) is not { } profile)
+        if (_profiles.FirstOrDefault(p => p.Id == id) is not { } profile)
         {
             return;
         }
 
-        profile.Name = name;
+        partNo = partNo.Trim();
+        if (partNo.Length > 0 && PartFile.Problem(partNo) is string problem)
+        {
+            _notice = problem;
+            return;
+        }
+
+        if (partNo.Length > 0 && _profiles.Any(p => p.Id != id && p.PartNo.Equals(partNo, StringComparison.OrdinalIgnoreCase)))
+        {
+            _notice = $"Part No. {partNo} is already used by another profile.";
+            return;
+        }
+
+        profile.PartNo = partNo;
+        _notice = partNo.Length > 0 ? $"Part No. {partNo}: the busbar will be saved as {partNo}.SLDPRT." : null;
+    }
+
+    /// <summary>Folder new busbar parts are saved in; null = next to the assembly. Remembered between runs.</summary>
+    public string? SaveFolder { get; private set; } = PartFile.LoadFolder();
+
+    public void SetSaveFolder(string? folder)
+    {
+        SaveFolder = folder;
+        PartFile.StoreFolder(folder);
+        _notice = folder is null ? "Busbar parts will be saved next to the assembly." : $"Busbar parts will be saved in {folder}.";
     }
 
     /// <summary>Deletes a profile; deleting the last one only clears it.</summary>
@@ -2020,7 +2047,7 @@ public sealed class SolidWorksModelRouteTracker
             try
             {
                 result = createBusbar
-                    ? builder.CreateBusbar(model, points, plane.Horizontal, plane.Vertical, Busbar, Settings.UseInches)
+                    ? builder.CreateBusbar(model, points, plane.Horizontal, plane.Vertical, Busbar, Settings.UseInches, profile.PartNo, SaveFolder)
                     : builder.CreatePathSketch(model, points);
             }
             catch (COMException ex)

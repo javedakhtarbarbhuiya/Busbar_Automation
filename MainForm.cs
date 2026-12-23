@@ -25,7 +25,7 @@ public sealed class MainForm : Form
     private readonly SolidWorksModelRouteTracker _routeTracker = new(); // worker thread only
     private readonly SolidWorksOverlayForm _overlay = new();
 
-    private readonly ConcurrentQueue<Action> _commands = new();
+    private readonly ConcurrentQueue<(string Name, Action Run)> _commands = new();
     private readonly ManualResetEventSlim _wake = new();
     private Thread? _worker;
     private volatile bool _stopping;
@@ -34,6 +34,16 @@ public sealed class MainForm : Form
     private sealed record UiUpdate(ModelRouteFrame Frame, string Json, bool UseInches);
     private UiUpdate? _pendingUpdate;
     private int _uiUpdateQueued;
+
+    // Activity light on the dashboard: on while a command is queued or running, or SOLIDWORKS holds up an update.
+    private const int ActivityCheckMilliseconds = 50;
+    private const int SlowUpdateMilliseconds = 250;
+    private readonly System.Windows.Forms.Timer _activityTimer = new() { Interval = ActivityCheckMilliseconds };
+    private long _commandsQueued;           // UI thread
+    private long _commandsDone;             // written by the worker, after the update that follows the command
+    private long _workStartedAt;            // written by the worker: tick count of the current pass, 0 while waiting
+    private volatile string? _runningCommand; // written by the worker
+    private (bool Busy, string? Command) _shownActivity; // UI thread
     private string? _savedPlacementKey; // worker thread: last saved part/assembly sides
 
     public MainForm()
@@ -44,6 +54,8 @@ public sealed class MainForm : Form
         Controls.Add(_web);
         Shown += InitializeWebView;
         FormClosing += (_, _) => Shutdown();
+        _activityTimer.Tick += (_, _) => UpdateActivity(null);
+        _activityTimer.Start();
 
         try
         {
@@ -85,6 +97,7 @@ public sealed class MainForm : Form
     private void Shutdown()
     {
         _stopping = true;
+        _activityTimer.Dispose();
         _wake.Set();
         _worker?.Join(2000); // a SOLIDWORKS call in progress is abandoned (background thread)
         _cursorTracker.Dispose();
@@ -96,15 +109,19 @@ public sealed class MainForm : Form
     private void WorkerLoop()
     {
         var clock = Stopwatch.StartNew();
+        long commandsRun = 0;
         while (!_stopping)
         {
             var started = clock.ElapsedMilliseconds;
+            Volatile.Write(ref _workStartedAt, Environment.TickCount64);
 
             while (_commands.TryDequeue(out var command) && !_stopping)
             {
+                _runningCommand = command.Name;
+                commandsRun++;
                 try
                 {
-                    command();
+                    command.Run();
                 }
                 catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or InvalidCastException)
                 {
@@ -122,6 +139,11 @@ public sealed class MainForm : Form
                 {
                 }
             }
+
+            // Several commands only leave a request that the update above carries out, so they are done now, not earlier.
+            _runningCommand = null;
+            Volatile.Write(ref _commandsDone, commandsRun);
+            Volatile.Write(ref _workStartedAt, 0);
 
             var wait = PollIntervalMilliseconds - (int)(clock.ElapsedMilliseconds - started);
             _wake.Wait(Math.Max(5, wait)); // a dashboard command wakes the worker early
@@ -171,6 +193,7 @@ public sealed class MainForm : Form
             segments = route.Segments,
             totalLengthMm = route.TotalLengthMm,
             profiles = _routeTracker.DescribeProfiles(),
+            saveFolder = _routeTracker.SaveFolder,
             otherProfiles = route.OtherProfiles,
             overallHorizontalMm = route.Dimensions?.FirstOrDefault(d => d.Axis == "H")?.LengthMm,
             overallVerticalMm = route.Dimensions?.FirstOrDefault(d => d.Axis == "V")?.LengthMm,
@@ -262,13 +285,40 @@ public sealed class MainForm : Form
     }
 
     /// <summary>Queues work for the SOLIDWORKS worker thread and wakes it.</summary>
-    private void RunOnWorker(Action action)
+    private void RunOnWorker(string name, Action action)
     {
-        _commands.Enqueue(action);
+        _commandsQueued++;
+        _commands.Enqueue((name, action));
         _wake.Set();
+        UpdateActivity(name);
     }
 
     // ---------------------------------------------------------------- UI thread
+
+    /// <summary>
+    /// Tells the dashboard when SOLIDWORKS starts and stops working, and on which command. Sent from the UI thread,
+    /// because the worker's own updates stop while a SOLIDWORKS call blocks it.
+    /// </summary>
+    private void UpdateActivity(string? justQueued)
+    {
+        if (_stopping || !_dashboardReady)
+        {
+            return;
+        }
+
+        var startedAt = Volatile.Read(ref _workStartedAt);
+        var commandWaiting = justQueued is not null || Volatile.Read(ref _commandsDone) < _commandsQueued;
+        var slowUpdate = startedAt != 0 && Environment.TickCount64 - startedAt > SlowUpdateMilliseconds;
+        var busy = commandWaiting || slowUpdate;
+        var command = busy ? _runningCommand ?? justQueued ?? _shownActivity.Command : null;
+        if (_shownActivity == (busy, command))
+        {
+            return;
+        }
+
+        _shownActivity = (busy, command);
+        _web.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { activity = new { busy, command } }, WebJsonOptions));
+    }
 
     private void ApplyUiUpdate()
     {
@@ -300,6 +350,12 @@ public sealed class MainForm : Form
             || !root.TryGetProperty("command", out var commandElement)
             || commandElement.ValueKind != JsonValueKind.String)
         {
+            return;
+        }
+
+        if (commandElement.GetString() == "browseSaveFolder")
+        {
+            BeginInvoke(BrowseSaveFolder); // a dialog must not open inside a WebView2 event
             return;
         }
 
@@ -351,9 +407,10 @@ public sealed class MainForm : Form
                 => () => tracker.SelectProfile(selectId),
             "deleteProfile" when root.TryGetProperty("id", out var deleteElement) && deleteElement.TryGetInt32(out var deleteId)
                 => () => tracker.DeleteProfile(deleteId),
-            "renameProfile" when root.TryGetProperty("id", out var renameElement) && renameElement.TryGetInt32(out var renameId)
-                && root.TryGetProperty("name", out var nameElement) && nameElement.ValueKind == JsonValueKind.String
-                => () => tracker.RenameProfile(renameId, nameElement.GetString() ?? ""),
+            "setPartNo" when root.TryGetProperty("id", out var renameElement) && renameElement.TryGetInt32(out var renameId)
+                && root.TryGetProperty("partNo", out var partNoElement) && partNoElement.ValueKind == JsonValueKind.String
+                => () => tracker.SetPartNo(renameId, partNoElement.GetString() ?? ""),
+            "clearSaveFolder" => () => tracker.SetSaveFolder(null),
             "addReferences" => tracker.AddSelectedReferences,
             "referenceEnabled" when root.TryGetProperty("id", out var idElement) && idElement.TryGetInt32(out var enableId)
                 => () => tracker.SetReferenceGroupEnabled(enableId,
@@ -384,7 +441,27 @@ public sealed class MainForm : Form
 
         if (action is not null)
         {
-            RunOnWorker(action);
+            RunOnWorker(commandElement.GetString()!, action);
+        }
+    }
+
+    private void BrowseSaveFolder()
+    {
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = "Folder for new busbar parts",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = true,
+        };
+        if (_routeTracker.SaveFolder is string current && Directory.Exists(current))
+        {
+            dialog.InitialDirectory = current;
+        }
+
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+        {
+            var folder = dialog.SelectedPath;
+            RunOnWorker("setSaveFolder", () => _routeTracker.SetSaveFolder(folder));
         }
     }
 

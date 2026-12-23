@@ -5,95 +5,209 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Busbar Route</title>
   <style>
+    :root {
+      --bg: #070d18; --bg2: #0b1424;
+      --panel: rgba(17, 28, 46, .78); --panel-solid: #111c2e; --panel-2: #142238; --panel-3: #1a2b45;
+      --line: rgba(120, 150, 190, .16); --line-2: rgba(120, 150, 190, .28);
+      --text: #e8eef7; --muted: #91a2ba; --soft: #b7c4d6;
+      --accent: #3fb6ff; --accent-2: #7c6cff; --good: #2fd286; --warn: #f2c36b; --bad: #ff6b6b; --copper: #f0a040;
+      --radius: 14px; --radius-s: 9px;
+      --side-w: 380px; --vp-h: clamp(360px, calc(100vh - 335px), 1100px);
+      --ease: cubic-bezier(.2, .8, .2, 1);
+      --shadow: 0 10px 30px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .04);
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; background: #0b1220; color: #e8eef7; font: 14px Segoe UI, Arial, sans-serif; }
-    .app { padding: 18px 20px; max-width: 1280px; margin: auto; }
-    h1 { font-size: 21px; margin: 0 0 4px; }
-    h3 { margin: 0 0 10px; font-size: 15px; }
-    p, small { color: #91a2ba; }
-    .sub { margin: 0 0 14px; }
-    .grid { display: grid; grid-template-columns: 1fr 330px; gap: 14px; }
-    .collapsible.collapsed > :not(:first-child) { display: none !important; }
-    .collapse-title { cursor: pointer; user-select: none; }
-    .collapse-title::before { content: "▾ "; color: #7f93ad; }
-    .collapsed .collapse-title::before { content: "▸ "; }
-    .collapsible.collapsed > :first-child { margin-bottom: 0; }
-    .collapse-all { float: right; display: flex; gap: 6px; }
-    button.danger { background: #6b2323; border-color: #a33a3a; }
-    .placement-context { margin: 4px 0 0; padding: 6px 8px; border-radius: 6px; font-size: 12px; background: #142238; color: #b7c4d6; }
-    .placement-context.assembly { background: #1d3a5e; color: #d7e8ff; }
-    .card { background: #111c2e; border: 1px solid #263750; border-radius: 12px; padding: 15px; }
-    .side { display: grid; gap: 14px; align-content: start; }
-    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
-    .toolbar label { display: flex; gap: 6px; align-items: center; color: #b7c4d6; }
-    select, button { font: inherit; color: #e8eef7; background: #142238; border: 1px solid #2d4262; border-radius: 7px; padding: 6px 10px; }
-    button { cursor: pointer; }
-    button:hover { background: #1b2d48; }
-    button.primary { background: #1d5e3c; border-color: #2c8a59; }
-    button.primary:hover { background: #237049; }
-    button:disabled { opacity: .45; cursor: default; }
-    .spacer { flex: 1; }
-    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
-    .stat { background: #142238; padding: 10px 12px; border-radius: 8px; }
-    .stat small { display: block; }
-    .stat b { display: block; font-size: 18px; margin-top: 4px; font-variant-numeric: tabular-nums; }
-    .draw-status { color: #f2c36b; background: #142238; padding: 10px 12px; border-radius: 8px; margin: 10px 0 0; }
-    canvas { display: block; width: 100%; height: 470px; background: #101d30; border-radius: 8px; }
-    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-    th, td { text-align: right; padding: 5px 6px; border-bottom: 1px solid #22324a; }
-    th:first-child, td:first-child { text-align: left; }
-    th { color: #91a2ba; font-weight: 600; font-size: 12px; }
-    tfoot td { font-weight: 700; border-bottom: none; }
-    .empty { color: #6f8099; text-align: center !important; padding: 14px; }
-    .keys { font-size: 12px; line-height: 1.6; color: #b7c4d6; margin: 0; padding-left: 18px; }
-    kbd { background: #1b2a42; border: 1px solid #2d4262; border-radius: 4px; padding: 0 5px; font-size: 11px; }
-    .table-wrap { max-height: 240px; overflow-y: auto; }
-    .form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; margin-bottom: 12px; }
-    .form label { display: grid; gap: 4px; font-size: 12px; color: #91a2ba; }
-    .form label.full, .form button.full { grid-column: 1 / -1; }
-    .form label.check { flex-direction: row; display: flex; align-items: center; gap: 6px; align-self: end; padding-bottom: 7px; }
-    input[type=number] { font: inherit; color: #e8eef7; background: #142238; border: 1px solid #2d4262; border-radius: 7px; padding: 6px 8px; width: 100%; }
-    button.wide { width: 100%; padding: 9px; font-weight: 600; }
-    .hint { font-size: 12px; line-height: 1.5; margin: 10px 0 0; }
-    .btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
-    .offset-control { display: flex; align-items: center; gap: 6px; color: #b7c4d6; }
-    .offset-control input { width: 100px; }
-    canvas.editing { cursor: grab; }
-    canvas.editing:active { cursor: grabbing; }
-    .plane-status { margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; background: #142238; color: #b7c4d6; }
-    .plane-status.locked { background: #15352a; color: #7fe0aa; }
-    .plane-status.picking { background: #3a2f12; color: #f2c36b; }
-    button.active { outline: 2px solid #f2c36b; }
-    button.placing.on { background: #1d5e3c; border-color: #2c8a59; }
-    button.placing.off { background: #6b2323; border-color: #a33a3a; }
-    .ref-list { display: grid; gap: 4px; margin-top: 8px; max-height: 160px; overflow-y: auto; }
-    .ref-row { display: flex; align-items: center; gap: 8px; background: #142238; border-radius: 6px; padding: 5px 8px; font-size: 12px; }
-    .ref-row.disabled { opacity: .5; }
-    .ref-row b { color: #e07ad0; }
-    .ref-row span { flex: 1; color: #b7c4d6; }
-    .profile-row { cursor: pointer; border: 1px solid transparent; }
-    .profile-row.active { border-color: #d98a2b; background: #2a2416; }
-    .profile-row b { color: #f0a040; }
-    .ref-row button { padding: 1px 7px; font-size: 12px; }
-    .slot-row { cursor: pointer; border: 1px solid transparent; }
-    .slot-row b { color: #7fd0e8; }
-    .slot-row.active { border-color: #d98a2b; background: #2a2416; }
-    .slot-row.active b { color: #f0a040; }
-    .slot-editing { margin: 0 0 8px; padding: 5px 8px; border-radius: 6px; font-size: 12px; background: #142238; color: #b7c4d6; }
-    .slot-editing.active { background: #2a2416; color: #f0c070; }
-    .card-sub { margin: 2px 0 8px; font-size: 13px; color: #b7c4d6; }
+    html, body { height: 100%; }
+    body {
+      margin: 0; color: var(--text); font: 13.5px/1.45 "Segoe UI Variable Text", "Segoe UI", Arial, sans-serif;
+      background:
+        radial-gradient(1100px 600px at 8% -10%, rgba(63, 182, 255, .13), transparent 60%),
+        radial-gradient(900px 600px at 105% 10%, rgba(124, 108, 255, .12), transparent 55%),
+        linear-gradient(180deg, var(--bg2), var(--bg));
+      background-attachment: fixed;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: rgba(63, 182, 255, .35); }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-thumb { background: rgba(140, 165, 200, .22); border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(140, 165, 200, .4); background-clip: padding-box; border: 2px solid transparent; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    h3 { margin: 0 0 10px; font-size: 14px; font-weight: 650; letter-spacing: .1px; }
+    p, small { color: var(--muted); }
     [hidden] { display: none !important; }
-    .preview-head { display: flex; align-items: center; gap: 6px; margin: 16px 0 8px; }
-    .preview-head h3 { margin: 0; }
+
+    /* ---------- Header ---------- */
+    .topbar {
+      position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 12px; padding: 10px 18px;
+      background: rgba(8, 14, 26, .72); backdrop-filter: blur(14px) saturate(140%); border-bottom: 1px solid var(--line);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .brand-mark {
+      width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; flex: none;
+      background: linear-gradient(135deg, #f0a040, #b8612a); box-shadow: 0 4px 14px rgba(240, 160, 64, .35);
+    }
+    .brand h1 { font-size: 16px; margin: 0; font-weight: 700; letter-spacing: .2px; }
+    .brand .sub { margin: 0; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .status-pill {
+      margin: 0 0 0 auto; max-width: 46ch; padding: 5px 12px 5px 26px; border-radius: 999px; font-size: 12px; color: var(--soft);
+      background: rgba(20, 34, 56, .8); border: 1px solid var(--line); position: relative; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .status-pill::before {
+      content: ""; position: absolute; left: 11px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%;
+      background: var(--good); box-shadow: 0 0 0 0 rgba(47, 210, 134, .6); animation: pulse 2.2s infinite;
+    }
+    @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(47, 210, 134, .55); } 70% { box-shadow: 0 0 0 7px rgba(47, 210, 134, 0); } 100% { box-shadow: 0 0 0 0 rgba(47, 210, 134, 0); } }
+    .top-actions { display: flex; gap: 6px; align-items: center; }
+
+    /* ---------- Activity LEDs: SOLIDWORKS processing a command ---------- */
+    .activity {
+      margin-left: auto; display: flex; align-items: center; gap: 10px; padding: 5px 13px 5px 10px; border-radius: 999px; white-space: nowrap;
+      font-size: 12px; font-weight: 600; color: var(--muted); background: #060b14; border: 1px solid var(--line-2); box-shadow: inset 0 2px 6px rgba(0, 0, 0, .6);
+      transition: color .3s, border-color .3s, box-shadow .3s;
+    }
+    .activity + .status-pill { margin-left: 0; }
+    .leds { display: flex; gap: 6px; }
+    .leds i { --led: #26344a; width: 10px; height: 10px; border-radius: 50%; color: var(--led); background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, .55), transparent 45%), currentColor; box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); transition: color .3s, box-shadow .3s; }
+    .activity.ready .leds i:first-child { --led: #1fae6a; box-shadow: 0 0 8px rgba(47, 210, 134, .6); }
+    .activity.busy { color: var(--text); border-color: rgba(63, 182, 255, .55); box-shadow: inset 0 2px 6px rgba(0, 0, 0, .6), 0 0 18px rgba(63, 182, 255, .25); }
+    .activity.busy .leds i { box-shadow: 0 0 10px 1px currentColor; animation: ledRgb 1.8s linear infinite; }
+    .activity.busy .leds i:nth-child(3n+1) { --led: #ff2d55; } .activity.busy .leds i:nth-child(3n+2) { --led: #1fff7a; } .activity.busy .leds i:nth-child(3n) { --led: #2f7bff; }
+    .leds i:nth-child(2) { animation-delay: -.36s !important; } .leds i:nth-child(3) { animation-delay: -.72s !important; }
+    .leds i:nth-child(4) { animation-delay: -1.08s !important; } .leds i:nth-child(5) { animation-delay: -1.44s !important; }
+    /* Each LED blinks red, green, blue: under two blinks a second, a comfortable rate to look at. */
+    @keyframes ledRgb {
+      0% { color: #ff2d55; opacity: 1; } 20% { color: #ff2d55; opacity: 1; } 30% { color: #ff2d55; opacity: .15; }
+      33% { color: #1fff7a; opacity: 1; } 53% { color: #1fff7a; opacity: 1; } 63% { color: #1fff7a; opacity: .15; }
+      67% { color: #2f7bff; opacity: 1; } 87% { color: #2f7bff; opacity: 1; } 97% { color: #2f7bff; opacity: .15; } 100% { color: #ff2d55; opacity: 1; }
+    }
+    #activityTime { color: var(--muted); font-variant-numeric: tabular-nums; } #activityTime:empty { display: none; }
+    /* A light strip runs along the bottom of the header meanwhile. */
+    .topbar::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; opacity: 0; transition: opacity .3s; background: linear-gradient(90deg, #ff2d55, #1fff7a, #2f7bff, #ff2d55) 0 0 / 200% 100%; }
+    .topbar.busy::after { opacity: 1; animation: ledStrip 1.6s linear infinite; }
+    @keyframes ledStrip { to { background-position: -200% 0; } }
+
+    /* ---------- Layout ---------- */
+    .app { padding: 14px 18px 18px; }
+    .grid { display: grid; grid-template-columns: minmax(0, 1fr) 10px var(--side-w); gap: 0; align-items: start; }
+    .splitter { align-self: stretch; cursor: col-resize; position: relative; margin: 0 2px; border-radius: 6px; }
+    .splitter::after { content: ""; position: absolute; left: 4px; top: 30%; bottom: 30%; width: 2px; border-radius: 2px; background: var(--line-2); transition: background .2s, top .25s var(--ease), bottom .25s var(--ease); }
+    .splitter:hover::after, .splitter.dragging::after { background: var(--accent); top: 10%; bottom: 10%; }
+    .main { display: grid; gap: 12px; min-width: 0; }
+    .side { position: sticky; top: 64px; max-height: calc(100vh - 78px); display: flex; flex-direction: column; min-width: 0; }
+
+    .card {
+      background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px;
+      box-shadow: var(--shadow); backdrop-filter: blur(10px);
+      transition: border-color .25s, box-shadow .25s;
+    }
+    .card:hover { border-color: var(--line-2); }
+    .card + .card { margin-top: 10px; }
+
+    /* ---------- Buttons & inputs ---------- */
+    select, button, input[type=number], input[type=text] {
+      font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line-2); border-radius: var(--radius-s);
+      padding: 6px 10px; transition: background .18s, border-color .18s, box-shadow .18s, transform .12s, opacity .18s;
+    }
+    button { cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+    button:hover { background: var(--panel-3); border-color: rgba(140, 170, 210, .4); }
+    button:active { transform: translateY(1px) scale(.985); }
+    button:focus-visible, select:focus-visible, input:focus-visible, .seg button:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(63, 182, 255, .35); border-color: var(--accent); }
+    input[type=number]:focus, input[type=text]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(63, 182, 255, .2); background: #10203a; }
+    button.primary { background: linear-gradient(180deg, #23774b, #1b5e3b); border-color: #2f9a63; box-shadow: 0 4px 14px rgba(47, 210, 134, .15); }
+    button.primary:hover { background: linear-gradient(180deg, #2a8a58, #1f6c44); }
+    button.danger { background: linear-gradient(180deg, #7a2a2a, #5e2020); border-color: #a33a3a; }
+    button.danger:hover { background: linear-gradient(180deg, #8c3232, #6b2626); }
+    button:disabled { opacity: .4; cursor: default; transform: none; }
+    button.active { box-shadow: 0 0 0 2px var(--warn), 0 0 18px rgba(242, 195, 107, .3); }
+    button.placing.on { background: linear-gradient(180deg, #23774b, #1b5e3b); border-color: #2f9a63; }
+    button.placing.off { background: linear-gradient(180deg, #7a2a2a, #5e2020); border-color: #a33a3a; }
     button.small { padding: 4px 9px; font-size: 12px; }
-    .small-check { display: flex; align-items: center; gap: 4px; font-size: 12px; color: #b7c4d6; }
-    #preview3d { position: relative; height: 380px; border-radius: 8px; overflow: hidden; background: #0d1828; }
-    #preview3d canvas { width: 100% !important; height: 100% !important; border-radius: 0; background: transparent; }
-    #previewEmpty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #6f8099; pointer-events: none; }
-    #previewEmpty[hidden] { display: none; }
-    #slotView { position: relative; height: 420px; border-radius: 8px; overflow: hidden; background: #0d1828; }
-    #slotView canvas { width: 100% !important; height: 100% !important; border-radius: 0; background: transparent; }
-    #slotViewEmpty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 0 30px; text-align: center; color: #6f8099; pointer-events: none; }
+    button.wide { width: 100%; padding: 10px; font-weight: 650; font-size: 14px; }
+    button.ghost { background: transparent; border-color: transparent; color: var(--soft); }
+    button.ghost:hover { background: rgba(255, 255, 255, .06); color: var(--text); }
+    button.ghost.on { color: var(--warn); background: rgba(242, 195, 107, .1); }
+    input[type=number], input[type=text] { width: 100%; padding: 6px 9px; font-variant-numeric: tabular-nums; }
+    input[type=text]:disabled { opacity: .7; }
+    input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
+    kbd {
+      background: rgba(255, 255, 255, .06); border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 5px;
+      padding: 0 5px; font: 600 10.5px Consolas, "Segoe UI", monospace; color: var(--soft);
+    }
+    button kbd { opacity: .75; }
+
+    /* ---------- Segmented controls (replace dropdowns) ---------- */
+    .seg { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; border-radius: 10px; background: rgba(6, 12, 22, .55); border: 1px solid var(--line); }
+    .seg button {
+      flex: 1 1 auto; min-width: 0; border: 1px solid transparent; background: transparent; color: var(--soft);
+      padding: 5px 9px; border-radius: 7px; font-size: 12.5px; flex-direction: column; gap: 0; line-height: 1.25;
+    }
+    .seg button:hover { background: rgba(255, 255, 255, .06); color: var(--text); border-color: transparent; }
+    .seg button.on {
+      color: #fff; background: linear-gradient(180deg, rgba(63, 182, 255, .32), rgba(63, 182, 255, .16));
+      border-color: rgba(63, 182, 255, .55); box-shadow: 0 2px 10px rgba(63, 182, 255, .18), inset 0 1px 0 rgba(255, 255, 255, .08);
+    }
+    .seg button .seg-sub { font-size: 10.5px; color: var(--muted); font-weight: 400; white-space: normal; }
+    .seg button.on .seg-sub { color: #cfe8ff; }
+    .seg button svg { width: 22px; height: 14px; margin-bottom: 2px; }
+    .seg.chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); }
+    .seg.chips button { font-variant-numeric: tabular-nums; }
+    .seg-group-label { grid-column: 1 / -1; font-size: 10.5px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); padding: 3px 4px 0; }
+    select.enhanced { display: none !important; }
+
+    /* ---------- Viewport (2D / 3D switch) ---------- */
+    .viewport { padding: 0; overflow: hidden; }
+    .vp-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+    .vp-head h3 { margin: 0; }
+    .view-switch { position: relative; display: inline-flex; padding: 3px; border-radius: 11px; background: rgba(6, 12, 22, .6); border: 1px solid var(--line); }
+    .view-switch button { position: relative; z-index: 1; border: 0; background: transparent; padding: 6px 14px; border-radius: 8px; color: var(--soft); font-weight: 600; font-size: 12.5px; }
+    .view-switch button:hover { background: transparent; color: var(--text); }
+    .view-switch button.on { color: #fff; }
+    .view-switch .thumb {
+      position: absolute; z-index: 0; top: 3px; bottom: 3px; left: 0; width: 0; border-radius: 8px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 4px 16px rgba(63, 182, 255, .35);
+      transition: transform .35s var(--ease), width .35s var(--ease);
+    }
+    .view-switch button kbd { margin-left: 2px; border-color: rgba(255, 255, 255, .18); background: rgba(0, 0, 0, .15); }
+    .vp-body { position: relative; height: var(--vp-h); min-height: 320px; resize: vertical; overflow: hidden; display: grid; gap: 8px; padding: 8px; }
+    .viewport[data-view="2d"] .vp-body { grid-template: "a" 1fr / 1fr; }
+    .viewport[data-view="3d"] .vp-body { grid-template: "b" 1fr / 1fr; }
+    .viewport[data-view="slots"] .vp-body { grid-template: "c" 1fr / 1fr; }
+    .viewport[data-view="split"] .vp-body { grid-template: "a b" 1fr "a c" 1fr / 1.35fr 1fr; }
+    .viewport:not([data-view="split"]):not([data-view="2d"]) .pane[data-pane="2d"],
+    .viewport:not([data-view="split"]):not([data-view="3d"]) .pane[data-pane="3d"],
+    .viewport:not([data-view="split"]):not([data-view="slots"]) .pane[data-pane="slots"] { display: none; }
+    .pane[data-pane="2d"] { grid-area: a; } .pane[data-pane="3d"] { grid-area: b; } .pane[data-pane="slots"] { grid-area: c; }
+    .pane { position: relative; min-height: 0; min-width: 0; border-radius: 10px; overflow: hidden; background: #0d1828; border: 1px solid var(--line); animation: paneIn .35s var(--ease); }
+    @keyframes paneIn { from { opacity: 0; transform: scale(.985); } to { opacity: 1; transform: none; } }
+    .pane-tools {
+      position: absolute; right: 8px; top: 8px; z-index: 3; display: flex; gap: 4px; align-items: center; padding: 4px;
+      border-radius: 10px; background: rgba(8, 14, 26, .7); backdrop-filter: blur(8px); border: 1px solid var(--line);
+    }
+    .pane-tools button { padding: 3px 9px; font-size: 12px; background: transparent; border-color: transparent; }
+    .pane-tools button:hover { background: rgba(255, 255, 255, .08); }
+    .pane-foot {
+      position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 3; margin: 0; padding: 6px 10px; border-radius: 8px; font-size: 12px;
+      background: rgba(8, 14, 26, .72); backdrop-filter: blur(8px); border: 1px solid var(--line); color: var(--soft);
+      transition: opacity .25s;
+    }
+    .pane-foot { pointer-events: none; }
+    .pane-foot.fade { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pane:hover .pane-foot.fade { white-space: normal; }
+    .pane:not(:hover) .pane-foot.fade { opacity: .6; }
+    .viewport[data-view="split"] .pane-foot.fade { display: none; }
+    /* 2D: the drawing, with the status in its own strip below it (not over it). */
+    .pane[data-pane="2d"] { display: flex; flex-direction: column; }
+    #cv { display: block; width: 100%; flex: 1 1 0; min-height: 0; background: #101d30; }
+    .pane[data-pane="2d"] .pane-foot { position: static; flex: none; border-width: 1px 0 0; border-radius: 0; }
+    canvas.editing { cursor: grab; } canvas.editing:active { cursor: grabbing; }
+    #preview3d, #slotView { position: absolute; inset: 0; }
+    #preview3d canvas, #slotView canvas { display: block; width: 100% !important; height: 100% !important; background: transparent; }
+    #previewEmpty, #slotViewEmpty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 0 30px; text-align: center; color: #6f8099; pointer-events: none; }
+    .draw-status { color: var(--warn) !important; font-weight: 600; }
+    .legend-wrap { position: relative; }
+    .slot-legend { position: absolute; right: 0; top: calc(100% + 10px); z-index: 5; display: grid; gap: 3px; width: max-content; padding: 8px 11px; font-size: 11.5px; color: var(--soft); border-radius: 9px; background: rgba(8, 14, 26, .94); border: 1px solid var(--line-2); box-shadow: var(--shadow); opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity .2s, transform .25s var(--ease); }
+    .legend-wrap:hover .slot-legend, .legend-wrap:focus-within .slot-legend { opacity: 1; transform: none; }
+    .slot-legend i { display: inline-block; width: 16px; border-top: 2px solid; vertical-align: middle; margin-right: 6px; }
     .view-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
     .view-label { position: absolute; left: 0; top: 0; white-space: nowrap; font: 600 11px Segoe UI, Arial, sans-serif; padding: 1px 5px; border-radius: 4px; background: rgba(11,18,32,.84); color: #e8eef7; font-variant-numeric: tabular-nums; }
     .view-label.dim { color: #7fd0e8; }
@@ -104,297 +218,769 @@
     .view-label.datum { color: #ff8a8a; border: 1px solid rgba(255,82,82,.75); }
     .view-label.muted { color: #91a2ba; font-weight: 500; }
     .view-label.axis { color: #46b3ff; background: transparent; }
-    .slot-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 8px 0 0; font-size: 12px; color: #b7c4d6; }
-    .slot-legend i { display: inline-block; width: 18px; border-top: 2px solid; vertical-align: middle; margin-right: 5px; }
-    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+
+    /* ---------- Action dock & stats ---------- */
+    .dock { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 12px; border-top: 1px solid var(--line); background: rgba(6, 12, 22, .3); }
+    .dock .sep { width: 1px; align-self: stretch; background: var(--line-2); margin: 2px 4px; }
+    .spacer { flex: 1; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 6px; }
+    .stat { background: linear-gradient(180deg, rgba(26, 43, 69, .7), rgba(20, 34, 56, .5)); border: 1px solid var(--line); padding: 6px 11px; border-radius: 10px; transition: border-color .25s, transform .25s var(--ease); }
+    .stat:hover { border-color: rgba(63, 182, 255, .45); transform: translateY(-1px); }
+    .stat small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
+    .stat b { display: block; font-size: 17px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+    /* ---------- Side tabs ---------- */
+    .tabs { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 4px; margin-bottom: 10px; border-radius: 12px; background: rgba(8, 14, 26, .7); border: 1px solid var(--line); backdrop-filter: blur(10px); flex: none; }
+    .tabs button { position: relative; z-index: 1; border: 0; background: transparent; padding: 7px 4px; border-radius: 8px; color: var(--soft); font-size: 12.5px; font-weight: 600; flex-direction: column; gap: 1px; }
+    .tabs button svg { width: 16px; height: 16px; opacity: .8; }
+    .tabs button:hover { background: transparent; color: var(--text); }
+    .tabs button.on { color: #fff; }
+    .tabs button.on svg { opacity: 1; }
+    .tabs .thumb { position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 0; border-radius: 8px; background: rgba(63, 182, 255, .18); border: 1px solid rgba(63, 182, 255, .5); transition: transform .35s var(--ease), width .35s var(--ease); }
+    .tab-scroll { overflow-y: auto; overflow-x: hidden; padding-right: 4px; margin-right: -4px; min-height: 0; scroll-behavior: smooth; }
+    .tab-panel { animation: tabIn .3s var(--ease); }
+    .tab-panel:not(.on) { display: none; }
+    @keyframes tabIn { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: none; } }
+
+    /* ---------- Collapsible cards ---------- */
+    .collapse-title { cursor: pointer; user-select: none; display: flex; align-items: center; gap: 6px; }
+    .collapse-title::after { content: ""; margin-left: auto; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform .25s var(--ease); }
+    .collapsed .collapse-title::after { transform: rotate(-45deg); }
+    .collapsible.collapsed > :not(:first-child) { display: none !important; }
+    .collapsible.collapsed > :first-child { margin-bottom: 0; }
+
+    /* ---------- Forms & lists ---------- */
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+    .field { display: grid; gap: 5px; font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+    .field > span:first-child { font-weight: 600; }
+    .checks { display: grid; gap: 2px; margin: 4px 0 10px; }
+    .checks label, label.switch { display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: 8px; color: var(--soft); cursor: pointer; transition: background .15s; font-size: 12.5px; }
+    .checks label:hover, label.switch:hover { background: rgba(255, 255, 255, .04); }
+    /* toggle switches */
+    .checks input[type=checkbox], label.switch input[type=checkbox], .form label.check input[type=checkbox] {
+      appearance: none; -webkit-appearance: none; flex: none; width: 32px; height: 18px; border-radius: 999px; position: relative; cursor: pointer;
+      background: #24364f; border: 1px solid var(--line-2); transition: background .25s var(--ease), border-color .25s;
+    }
+    .checks input[type=checkbox]::after, label.switch input[type=checkbox]::after, .form label.check input[type=checkbox]::after {
+      content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #c9d5e6;
+      transition: transform .25s var(--ease), background .25s; box-shadow: 0 1px 3px rgba(0, 0, 0, .4);
+    }
+    .checks input[type=checkbox]:checked, label.switch input[type=checkbox]:checked, .form label.check input[type=checkbox]:checked { background: linear-gradient(90deg, #1f8fd0, var(--accent)); border-color: var(--accent); }
+    .checks input[type=checkbox]:checked::after, label.switch input[type=checkbox]:checked::after, .form label.check input[type=checkbox]:checked::after { transform: translateX(14px); background: #fff; }
+    input[type=checkbox]:disabled { opacity: .4; cursor: default; }
+    .form { display: grid; grid-template-columns: 1fr 1fr; gap: 9px 10px; margin-bottom: 12px; }
+    .form label { display: grid; gap: 5px; font-size: 12px; color: var(--muted); align-content: start; }
+    .form label.full, .form button.full, .form .full { grid-column: 1 / -1; }
+    .form label.check { display: flex; align-items: center; gap: 9px; color: var(--soft); padding: 4px 2px; }
+    .offset-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: end; margin-bottom: 10px; }
+    .offset-row label { display: grid; gap: 5px; font-size: 12px; color: var(--muted); }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .btn-row > button { flex: 1 1 auto; }
+    .hint { font-size: 12px; line-height: 1.55; margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: rgba(63, 182, 255, .06); border-left: 2px solid rgba(63, 182, 255, .5); }
+    body:not(.show-tips) .hint { display: none; }
+    .plane-status { margin: 0 0 10px; padding: 8px 10px 8px 28px; border-radius: 9px; background: var(--panel-2); color: var(--soft); position: relative; transition: background .3s, color .3s; }
+    .plane-status::before { content: ""; position: absolute; left: 11px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: #5a6d88; transition: background .3s; }
+    .plane-status.locked { background: rgba(21, 53, 42, .9); color: #7fe0aa; }
+    .plane-status.locked::before { background: var(--good); box-shadow: 0 0 10px var(--good); }
+    .plane-status.picking { background: rgba(58, 47, 18, .9); color: var(--warn); }
+    .plane-status.picking::before { background: var(--warn); animation: blink 1s infinite; }
+    @keyframes blink { 50% { opacity: .3; } }
+    .placement-context { margin: 0; padding: 6px 9px; border-radius: 8px; font-size: 12px; background: var(--panel-2); color: var(--soft); }
+    .placement-context.assembly { background: #1d3a5e; color: #d7e8ff; }
+    .ref-list { display: grid; gap: 5px; margin-top: 8px; max-height: 220px; overflow-y: auto; }
+    .ref-row { display: flex; align-items: center; gap: 8px; background: var(--panel-2); border: 1px solid transparent; border-radius: 8px; padding: 6px 9px; font-size: 12px; transition: border-color .2s, background .2s, transform .2s var(--ease); animation: rowIn .3s var(--ease); }
+    @keyframes rowIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+    .ref-row:hover { border-color: var(--line-2); }
+    .ref-row.disabled { opacity: .5; }
+    .ref-row b { color: #e07ad0; }
+    .ref-row span { flex: 1; color: var(--soft); }
+    .ref-row button { padding: 1px 7px; font-size: 12px; }
+    .profile-row, .slot-row { cursor: pointer; }
+    .profile-row.active, .slot-row.active { border-color: #d98a2b; background: linear-gradient(90deg, rgba(217, 138, 43, .18), rgba(42, 36, 22, .6)); }
+    .profile-row { flex-wrap: wrap; }
+    .profile-row input { flex: 1 1 100%; font-weight: 650; color: var(--copper); }
+    .profile-row input::placeholder { color: var(--muted); font-weight: 400; }
+    .folder-row { display: flex; align-items: center; gap: 6px; }
+    .folder-path { flex: 1; min-width: 0; padding: 6px 9px; border-radius: 8px; font-size: 12px; color: var(--soft); background: var(--panel-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .slot-row b { color: #7fd0e8; }
+    .slot-row.active b { color: var(--copper); }
+    .slot-editing { margin: 0 0 10px; padding: 6px 9px; border-radius: 8px; font-size: 12px; background: var(--panel-2); color: var(--soft); }
+    .slot-editing.active { background: rgba(42, 36, 22, .9); color: #f0c070; box-shadow: inset 2px 0 0 #d98a2b; }
+    .card-sub { margin: 14px 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .9px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+    .card-sub::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { text-align: right; padding: 6px 6px; border-bottom: 1px solid rgba(120, 150, 190, .12); }
+    th:first-child, td:first-child { text-align: left; }
+    tbody tr { transition: background .15s; } tbody tr:hover { background: rgba(255, 255, 255, .03); }
+    th { color: var(--muted); font-weight: 600; font-size: 11.5px; position: sticky; top: 0; background: var(--panel-solid); }
+    tfoot td { font-weight: 700; border-bottom: none; }
+    .empty { color: #6f8099; text-align: center !important; padding: 14px; }
+    .table-wrap { max-height: 320px; overflow-y: auto; }
+    .keys { font-size: 12px; line-height: 1.7; color: var(--soft); margin: 0; padding-left: 18px; }
+    .keys li { margin-bottom: 3px; }
+
+    /* ---------- Toast ---------- */
+    .toast { position: fixed; left: 50%; bottom: 22px; z-index: 50; transform: translate(-50%, 20px); opacity: 0; pointer-events: none; padding: 8px 16px; border-radius: 999px; font-size: 12.5px; background: rgba(15, 26, 44, .92); border: 1px solid var(--line-2); box-shadow: var(--shadow); transition: opacity .3s, transform .35s var(--ease); }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    @media (max-width: 1450px) { .brand .sub { display: none; } }
+    @media (max-width: 1000px) {
+      :root { --vp-h: clamp(340px, 60vw, 560px); }
+      .grid { grid-template-columns: 1fr; gap: 12px; }
+      .splitter { display: none; }
+      .side { position: static; max-height: none; }
+      .brand .sub { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
   </style>
 </head>
 <body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18h7l4-12h7"/></svg></div>
+      <div>
+        <h1>Busbar Route</h1>
+        <p class="sub">Flat busbar in one plane: straight runs and angled bends, previewed over SOLIDWORKS.</p>
+      </div>
+    </div>
+    <div id="activity" class="activity" title="Lights up while SOLIDWORKS is processing a command">
+      <span class="leds" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      <span id="activityText" role="status">Waiting</span><span id="activityTime" aria-hidden="true"></span>
+    </div>
+    <p id="msg" class="status-pill" title="Status">Waiting for SOLIDWORKS...</p>
+    <div class="top-actions">
+      <button id="tipsToggle" class="small ghost" title="Show or hide the help text in every card (H)">? Tips</button>
+      <button id="collapseAll" class="small ghost" title="Collapse every card">Collapse all</button>
+      <button id="expandAll" class="small ghost" title="Expand every card">Expand all</button>
+      <button id="resetAll" class="small danger" title="Delete all profiles, references and the drawing plane">Reset all</button>
+    </div>
+  </header>
   <div class="app">
-    <div class="collapse-all"><button id="resetAll" class="small danger" title="Delete all profiles, references and the drawing plane">Reset all</button><button id="collapseAll" class="small">Collapse all</button><button id="expandAll" class="small">Expand all</button></div>
-    <h1>Busbar Route</h1>
-    <p class="sub">Flat busbar in one plane: straight runs and angled bends, previewed over SOLIDWORKS.</p>
     <div class="grid">
-      <section class="card">
-        <div class="collapsible">
-        <h3>Route drawing</h3>
-        <div class="toolbar">
-          <label>Units
-            <select id="units">
-              <option value="in">Inch</option>
-              <option value="mm">Millimetre</option>
-            </select>
-          </label>
-          <label>Angle snap
-            <select id="angleStep">
-              <option value="0">Free (follow cursor)</option>
-              <option value="15">15° steps</option>
-              <option value="30">30° steps</option>
-              <option value="45">45° steps</option>
-              <option value="90">0° / 90° only</option>
-            </select>
-          </label>
-          <label>Length step
-            <select id="lengthStep"></select>
-          </label>
-          <label title="Left click: point + straight (horizontal/vertical) next segment. Right click: point + angled next segment."><input type="checkbox" id="mouseModes"> Left = straight, Right = angle</label>
-          <label title="Straight = along the model X/Y/Z axes that lie in the drawing plane (parallel to the part edges). Off = the screen direction when the plane was picked."><input type="checkbox" id="alignToModelAxes"> Straight follows model axes</label>
-          <label><input type="checkbox" id="pauseEach"> Pause after each point</label>
-          <label title="Label segment lengths A, B, C, …"><input type="checkbox" id="showSegmentNames" checked> Segment names (A, B, C)</label>
-          <label title="Overall horizontal / vertical dimension lines in SOLIDWORKS"><input type="checkbox" id="showOverallDimensions" checked> Overall H / V dimensions</label>
-        </div>
-        <canvas id="cv" width="900" height="470"></canvas>
-        <p class="draw-status" id="drawStatus">Waiting for SOLIDWORKS model view.</p>
-        <p class="hint">Use <b>Edit route points</b> to drag vertices (here or in SOLIDWORKS). <b>Line offset from ref</b> sets the busbar line's distance from a reference line in the drawing plane: <b>Apply to route</b> moves the whole route, or click a <b>segment</b> in edit mode to move only it; <b>⇄ Switch direction</b> puts it on the other side of the line. <b>Plane offset</b> instead moves the route along the plane normal.</p>
-        <div class="toolbar" style="margin: 10px 0 0">
-          <button id="editMode">Edit route points</button>
-          <label class="offset-control">Plane offset (<span class="unit">in</span>)
-            <input id="planeOffset" type="number" step="any" value="0">
-          </label>
-          <button id="applyPlaneOffset">Apply offset</button>
-          <label class="offset-control" title="Distance of the busbar line from a reference line (edge, axis, sketch line), measured in the drawing plane. Also used by the OFFSET snap while drawing; 0 = off.">Line offset from ref (<span class="unit">in</span>)
-            <input id="refLineOffset" type="number" min="0" step="any" value="0">
-          </label>
-          <button id="lineOffsetRoute" title="Move the whole route so its run parallel to the nearest reference line is at this distance from it">Apply to route</button>
-          <button id="lineOffsetFlip" title="Put the offset route / segment on the other side of the reference line">⇄ Switch direction</button>
-          <button id="togglePlacing" class="placing off"><span id="placingLabel">Placing points: OFF</span> <kbd>Num *</kbd></button>
-          <button id="finish">Stop line <kbd>Esc</kbd> <kbd>Num 0</kbd></button>
-          <button id="undo">Undo point <kbd>Num 1</kbd></button>
-          <button id="pause">Pause <kbd>Num 2</kbd></button>
-          <button id="continue">Continue <kbd>Num 3</kbd></button>
-          <button id="clear">Clear route <kbd>Num 4</kbd></button>
-          <span class="spacer"></span>
-          <button id="createSketch">Create 3D sketch only</button>
-        </div>
-        </div>
-        <div class="collapsible">
-        <div class="preview-head">
-          <h3>3D busbar preview</h3>
-          <span class="spacer"></span>
-          <button id="viewFront" class="small">Front</button>
-          <button id="viewIso" class="small">Iso</button>
-          <button id="viewTop" class="small">Top</button>
-          <label class="small-check"><input type="checkbox" id="showPlane" checked> Plane</label>
-        </div>
-        <div id="preview3d"><p id="previewEmpty">Draw a route to see the busbar.</p></div>
-        <p class="hint" id="previewInfo">Drag to rotate, right-drag to pan, wheel to zoom. Front view = looking at the drawing plane as when it was picked.</p>
-        </div>
-        <div class="collapsible">
-        <div class="preview-head">
-          <h3>Slot positions — what the SOLIDWORKS sketch measures</h3>
-          <span class="spacer"></span>
-          <button id="slotViewFace" class="small" title="Look straight at the slot face from outside the bar (as Normal To its sketch does), turned the way it looked in SOLIDWORKS when you pressed Use selected face">Face</button>
-          <button id="slotViewIso" class="small" title="Tilted, to see the bends and the bend corner (virtual sharp) where the face's plane meets the next leg">Iso</button>
-        </div>
-        <div id="slotView"><p id="slotViewEmpty">Select a flat busbar face in SOLIDWORKS and press Use selected face (Slots card) to see where slot positions are measured from.</p></div>
-        <div class="slot-legend">
-          <span><i style="border-color:#ff5252"></i>Measured from (in the sketch)</span>
-          <span><i style="border-color:#f2c36b"></i>Slot being edited</span>
-          <span><i style="border-color:#7fd0e8"></i>Other slots</span>
-          <span><i style="border-color:#37d27d"></i>Slot a click would add</span>
-          <span><i style="border-color:#91a2ba; border-top-style:dashed"></i>Centre line, face plane extended to the bend corner</span>
-        </div>
-        <p class="hint" id="slotViewInfo">Drag to rotate, right-drag to pan, wheel to zoom.</p>
-        </div>
-      </section>
-      <aside class="side">
-        <div class="card">
-          <h3>Profiles</h3>
-          <div class="btn-row">
-            <button id="newProfile" class="primary">+ New profile</button>
-            <button id="createAllBusbars" title="Create one sheet-metal busbar for every profile">Create all busbars</button>
+      <main class="main">
+        <section class="card viewport" id="viewport" data-view="2d">
+          <div class="vp-head">
+            <div class="view-switch" id="viewSwitch" role="tablist" aria-label="View">
+              <span class="thumb"></span>
+              <button data-view="2d" title="2D route drawing (1)">2D <kbd>1</kbd></button>
+              <button data-view="3d" title="3D busbar preview (2)">3D <kbd>2</kbd></button>
+              <button data-view="slots" title="Slot positions: what the SOLIDWORKS sketch measures (3)">Slots <kbd>3</kbd></button>
+              <button data-view="split" title="All views side by side (4)">Split <kbd>4</kbd></button>
+            </div>
+            <span class="spacer"></span>
+            <label class="switch" title="Switch to the Slots view when a slot face is picked"><input type="checkbox" id="autoSlotView" checked> Auto slot view</label>
           </div>
-          <div id="profileList" class="ref-list"></div>
-          <p class="hint"><b>New profile</b> keeps the current route and starts a new one (the chosen plane carries over). Click a profile to make it active: Continue extends it, Edit route points changes it, and Create sheet-metal busbar builds only the active one.</p>
-        </div>
-        <div class="card">
-          <h3>1. Drawing plane</h3>
-          <p class="plane-status" id="planeStatus">No plane selected</p>
-          <div class="btn-row">
-            <button id="pickPlane" class="primary"><span id="pickLabel">Pick face / plane</span> <kbd>Num 7</kbd></button>
-            <button id="cancelPick" hidden>Cancel</button>
-            <button id="useSelectedPlane">Use selected <kbd>Num 8</kbd></button>
-            <button id="releasePlane">Release <kbd>Num 9</kbd></button>
+          <div class="vp-body" id="vpBody">
+            <div class="pane" data-pane="2d">
+              <canvas id="cv" width="900" height="470"></canvas>
+              <p class="pane-foot draw-status" id="drawStatus">Waiting for SOLIDWORKS model view.</p>
+            </div>
+            <div class="pane" data-pane="3d">
+              <div id="preview3d"><p id="previewEmpty">Draw a route to see the busbar.</p></div>
+              <div class="pane-tools">
+                <button id="viewFront" title="Look at the drawing plane as when it was picked">Front</button>
+                <button id="viewIso">Iso</button>
+                <button id="viewTop">Top</button>
+                <label class="switch" style="padding:2px 6px; font-size:12px"><input type="checkbox" id="showPlane" checked> Plane</label>
+              </div>
+              <p class="pane-foot fade" id="previewInfo">Drag to rotate, right-drag to pan, wheel to zoom. Front view = looking at the drawing plane as when it was picked.</p>
+            </div>
+            <div class="pane" data-pane="slots">
+              <div id="slotView"><p id="slotViewEmpty">Select a flat busbar face in SOLIDWORKS and press Use selected face (Slots tab) to see where slot positions are measured from.</p></div>
+              <div class="pane-tools">
+                <span class="legend-wrap"><button type="button" title="Colour legend">Legend</button>
+                  <span class="slot-legend">
+                    <span><i style="border-color:#ff5252"></i>Measured from (in the sketch)</span>
+                    <span><i style="border-color:#f2c36b"></i>Slot being edited</span>
+                    <span><i style="border-color:#7fd0e8"></i>Other slots</span>
+                    <span><i style="border-color:#37d27d"></i>Slot a click would add</span>
+                    <span><i style="border-color:#91a2ba; border-top-style:dashed"></i>Centre line, face plane extended to the bend corner</span>
+                  </span></span>
+                <button id="slotViewFace" title="Look straight at the slot face from outside the bar (as Normal To its sketch does), turned the way it looked in SOLIDWORKS when you pressed Use selected face">Face</button>
+                <button id="slotViewIso" title="Tilted, to see the bends and the bend corner (virtual sharp) where the face's plane meets the next leg">Iso</button>
+              </div>
+              <p class="pane-foot fade" id="slotViewInfo">Drag to rotate, right-drag to pan, wheel to zoom.</p>
+            </div>
           </div>
-          <p class="hint">Press <kbd>Num 7</kbd>, select a flat face or a reference plane (Front, Top, Right…) in SOLIDWORKS — clicks place no points — then press <kbd>Num 7</kbd> again to confirm. Your next click places the first point. Or select it first and press <b>Use selected</b>.</p>
-        </div>
-        <div class="card">
-          <h3>Reference geometry</h3>
-          <p class="plane-status" id="refStatus">No references</p>
-          <div class="btn-row">
-            <button id="pickReferences"><span id="refLabel">Reference mode</span> <kbd>Num +</kbd></button>
-            <button id="addReferences" class="primary">ADD selected <kbd>Num Enter</kbd></button>
-            <button id="cancelReferences" hidden>Cancel</button>
-            <button id="clearReferences">Clear all <kbd>Num −</kbd></button>
+          <div class="dock">
+            <button id="togglePlacing" class="placing off"><span id="placingLabel">Placing points: OFF</span> <kbd>Num *</kbd></button>
+            <span class="sep"></span>
+            <button id="finish" title="Stop line">Stop <kbd>Esc</kbd></button>
+            <button id="undo" title="Undo point (Num 1)">↶ Undo <kbd>Num 1</kbd></button>
+            <button id="pause">❚❚ Pause <kbd>Num 2</kbd></button>
+            <button id="continue">▶ Continue <kbd>Num 3</kbd></button>
+            <button id="clear">Clear <kbd>Num 4</kbd></button>
+            <span class="sep"></span>
+            <button id="editMode">✥ Edit route points</button>
+            <span class="spacer"></span>
+            <button id="createSketch">Create 3D sketch only</button>
           </div>
-          <label class="small-check" style="margin-top:8px"><input type="checkbox" id="snapToReferences" checked> Snap to references</label>
-          <div id="refList" class="ref-list"></div>
-          <p class="hint"><kbd>Num +</kbd> starts reference mode (no points placed). Select vertices, edges, axes, points or sketch entities (Ctrl for several) and press <b>ADD</b> (<kbd>Num Enter</kbd>) — repeat for as many groups as you need. <kbd>Num +</kbd> = Done. While drawing, the cursor snaps onto them and tracks their alignment.</p>
-        </div>
-        <div class="card">
-          <h3>2. Busbar</h3>
-          <div class="form">
-            <label class="full">Material
-              <select id="material">
-                <option value="Copper">Copper (Cu)</option>
-                <option value="Aluminium">Aluminium (Al)</option>
-              </select>
-            </label>
-            <label title="Busbar height (width across the drawing plane): 3 to 5 in">Busbar height<select id="widthMm">
-              <option value="76.2">3 in (76.2 mm)</option>
-              <option value="88.9">3 1/2 in (88.9 mm)</option>
-              <option value="101.6">4 in (101.6 mm)</option>
-              <option value="114.3">4 1/2 in (114.3 mm)</option>
-              <option value="127">5 in (127 mm)</option>
-            </select></label>
-            <label title="Thickness is fixed for all busbars">Thickness<input type="text" id="thicknessMm" value="0.25 in (6.35 mm)" readonly disabled></label>
-            <label><span>Inner bend radius (<span class="unit">in</span>)</span><input type="number" id="bendRadiusMm" min="0" step="any"></label>
-            <label>K-factor<input type="number" id="kFactor" min="0" max="1" step="0.01"></label>
-            <p id="placementContext" class="placement-context" style="grid-column: 1 / -1"></p>
-            <label>Thickness side
-              <select id="thicknessSide">
-                <option value="Left">Left of line</option>
-                <option value="Right">Right of line</option>
-                <option value="Centred">Centred on line</option>
-              </select>
-            </label>
-            <label>Width placement
-              <select id="widthPlacement">
-                <option value="Centred">Centred on plane</option>
-                <option value="OneSide">Front side</option>
-                <option value="OtherSide">Back side</option>
-              </select>
-            </label>
-          </div>
-          <div class="btn-row" style="margin-bottom:10px">
-            <button id="flipThickness">Flip thickness <kbd>Num 5</kbd></button>
-            <button id="flipWidth">Flip width <kbd>Num 6</kbd></button>
-          </div>
-          <button id="createBusbar" class="primary wide">Create sheet-metal busbar</button>
-          <p class="hint">Check the 3D preview first. In SOLIDWORKS the dotted line shows the thickness side and the <b>W</b> arrow the width direction. After building, the busbar is checked against these choices and flipped automatically if needed.</p>
-        </div>
-        <div class="card">
-          <h3>3. Slots</h3>
-          <p class="plane-status" id="slotStatus">No face — select a flat face of the busbar in SOLIDWORKS</p>
-          <div class="btn-row" style="margin-bottom:10px">
-            <button id="slotMode" class="primary"><span id="slotModeLabel">Use selected face</span> <kbd>Num /</kbd></button>
-            <button id="cutSlots" class="primary">Cut slots</button>
-            <button id="clearSlots">Clear slots</button>
-            <button id="releaseSlotFace">Release face</button>
-          </div>
-          <p class="slot-editing" id="slotEditing">Settings for new slots</p>
-          <div class="form">
-            <label title="Shape of the cut-out">Shape
-              <select id="slotShape">
-                <option value="Slot">Slot (round ends)</option>
-                <option value="Rectangle">Rectangle</option>
-                <option value="Square">Square</option>
-                <option value="Circle">Circle (round hole)</option>
-              </select>
-            </label>
-            <label title="Sets the width (side of a square, diameter of a circle) to the bolt's clearance; the length stays as entered">Bolt size
-              <select id="slotPreset">
-                <option value="">Custom</option>
-                <option value="7.9375">1/4 in bolt (5/16 in)</option>
-                <option value="9.525">5/16 in bolt (3/8 in)</option>
-                <option value="11.1125">3/8 in bolt (7/16 in)</option>
-                <option value="14.2875">1/2 in bolt (9/16 in)</option>
-                <option value="17.4625">5/8 in bolt (11/16 in)</option>
-                <option value="6.6">M6 (6.6 mm)</option>
-                <option value="9">M8 (9 mm)</option>
-                <option value="11">M10 (11 mm)</option>
-                <option value="13.5">M12 (13.5 mm)</option>
-              </select>
-            </label>
-            <label id="slotDirectionField" title="Direction of the cut-out's long side">Direction
-              <select id="slotAlongBar">
-                <option value="true">Along the bar</option>
-                <option value="false">Across the height</option>
-              </select>
-            </label>
-            <label id="slotLengthField" title="Overall length, end to end (a slot no longer than it is wide is a round hole)"><span>Length (<span class="unit">in</span>)</span><input type="number" id="slotLengthMm" min="0" step="any"></label>
-            <label id="slotWidthField" title="Width (bolt clearance)"><span><span id="slotWidthLabel">Width</span> (<span class="unit">in</span>)</span><input type="number" id="slotWidthMm" min="0" step="any"></label>
-            <label class="check full" title="Off (default): the slot goes where you click, along the bar and up / down the height (near the dotted centre line it snaps onto it). On: a click sets only the position along the bar; the slot (and its rows) are centred on the face height."><input type="checkbox" id="slotCentreOnHeight"> Always centre on the bar height</label>
-          </div>
-          <h4 class="card-sub">Position measured from</h4>
-          <div class="form">
-            <label class="full" title="The end of the face the slot's sketch dimensions it from, along the bar. At a bend: the bend corner (virtual sharp, where the face's plane meets the next leg), not the bend line. At a bar end: the end edge. Start = the end at the tail of the ALONG arrow; the arrows (◀ ▶) show where each end is in the Slot positions view. Auto: the end at a bend; the start when both or neither are.">Along the bar
-              <select id="slotMeasureAlong">
-                <option value="Auto">Auto — the bend corner</option>
-                <option value="Start">◀ Start</option>
-                <option value="End">End ▶</option>
-              </select>
-            </label>
-            <label class="full" title="What the slot's sketch dimensions it from, across the height. Centre line: between the middles of the face's end edges (a slot on it is put on it, so it stays in the middle). Lower / upper edge: the long edge that looked lower / higher in SOLIDWORKS when the face was picked (the ACROSS arrow points up then); the arrows (▲ ▼) show where each is in the Slot positions view.">Across the height
-              <select id="slotMeasureAcross">
-                <option value="CentreLine">Centre line</option>
-                <option value="LowerEdge">Lower edge ▼</option>
-                <option value="UpperEdge">Upper edge ▲</option>
-              </select>
-            </label>
-            <label title="The slot's distance along the bar, from the end chosen above (its bend corner or end edge) to the centre of its first cut-out: the dimension its sketch gets. Type a value to move the slot there."><span><span id="slotAlongDistanceLabel">Distance along</span> (<span class="unit">in</span>)</span><input type="number" id="slotAlongDistance" step="any"></label>
-            <label title="The slot's distance across the height, from the line chosen above to the centre of its first cut-out: the dimension its sketch gets. From the centre line it stays on the side it is on; a negative value puts it on the other side. Empty or 0 = on the centre line."><span><span id="slotAcrossDistanceLabel">Distance across</span> (<span class="unit">in</span>)</span><input type="number" id="slotAcrossDistance" step="any"></label>
-            <button id="slotAddAt" class="full" title="Adds a slot with the settings above, its first cut-out at these distances from the references chosen above (across empty: on the centre line). No click in SOLIDWORKS needed.">Add slot at these distances</button>
-          </div>
-          <h4 class="card-sub">Pattern</h4>
-          <div class="form">
-            <label title="How many along the bar, the first one included (SOLIDWORKS: instances, direction 1)">Number along the bar<input type="number" id="slotCountAlong" min="1" max="100" step="1"></label>
-            <label title="Centre-to-centre distance along the bar"><span>Spacing along (<span class="unit">in</span>)</span><input type="number" id="slotSpacingAlongMm" min="0" step="any" data-flip="slotFlipAlong"></label>
-            <label class="check full" id="slotFlipAlongField" title="The copies go the other way from the first slot, which stays where it is (SOLIDWORKS: Reverse Direction of direction 1)"><input type="checkbox" id="slotFlipAlong"> <span id="slotFlipAlongText">Flip direction</span></label>
-            <label title="How many across the bar height, the first row included (SOLIDWORKS: instances, direction 2)">Rows across the height<input type="number" id="slotCountAcross" min="1" max="20" step="1"></label>
-            <label title="Centre-to-centre distance between the rows"><span>Spacing across (<span class="unit">in</span>)</span><input type="number" id="slotSpacingAcrossMm" min="0" step="any" data-flip="slotFlipAcross"></label>
-            <label class="check full" id="slotFlipAcrossField" title="The rows go the other way from the first one, which stays where it is (SOLIDWORKS: Reverse Direction of direction 2)"><input type="checkbox" id="slotFlipAcross"> <span id="slotFlipAcrossText">Flip direction</span></label>
-            <label class="check full" hidden title="On: each slot is cut once (from a fully defined sketch: size, and position from the references chosen above, as the Slot positions view shows) and repeated with a SOLIDWORKS Linear Pattern: change the count and spacing in the pattern later. Off: every cut-out goes into one fully defined sketch and one cut."><input type="checkbox" id="slotUsePattern"> Cut as one slot + SOLIDWORKS linear pattern (editable)</label>
-          </div>
-          <button id="applySlotsToAll" class="small" title="Give every placed slot the shape, size, direction, references and pattern above">Apply to all slots</button>
-          <div id="slotList" class="ref-list"></div>
-          <p class="hint">1. In SOLIDWORKS, select a flat face of the busbar. 2. Press <b>Use selected face</b> (<kbd>Num /</kbd>): the face is outlined in blue, with <b>ALONG</b> and <b>ACROSS</b> arrows. 3. Click on the face to place a slot, anywhere along the bar and up / down its height (it snaps to reference geometry such as bolt-hole edges, onto the dotted centre line when near it, otherwise to the length step); a green preview shows it with its pattern. The new slot is selected (amber), so the card edits it: set its shape, size, pattern and <b>Position measured from</b>, and type its exact distances there (<b>From bend corner</b>, <b>From lower edge</b> …) to move it. With no slot selected, type the distances and press <b>Add slot at these distances</b> instead of clicking. With a pattern, <b>Flip direction</b> sends the copies the other way. The <b>Slot positions</b> view (left, under the 3D preview) and the red lines in SOLIDWORKS show what it is measured from, with the distances the sketch will get. Click a slot in the list to edit it again, or click it once more to stop. <kbd>Num /</kbd> or <kbd>Esc</kbd> stops placing. 4. Press <b>Cut slots</b>: each slot becomes a fully defined sketch (its size, and those two distances) and a cut, plus a <b>Linear Pattern</b> for its copies, all editable in SOLIDWORKS. In an assembly the cut goes into the busbar part, which is saved. <b>⇄</b> turns a slot along / across, <b>✕</b> removes it; <b>⚠</b> means it runs off the face or its copies overlap.</p>
-        </div>
-        <div class="card">
-          <h3>Route</h3>
+        </section>
+        <section class="card" style="padding:10px">
           <div class="stats">
             <div class="stat"><small>Segments</small><b id="segCount">0</b></div>
             <div class="stat"><small>Total length</small><b id="total">-</b></div>
-            <div class="stat"><small>Overall horizontal</small><b id="overallH">-</b></div>
-            <div class="stat"><small>Overall vertical</small><b id="overallV">-</b></div>
-            <div class="stat"><small>Current angle</small><b id="angle">-</b></div>
-            <div class="stat"><small>Current length</small><b id="liveLen">-</b></div>
+            <div class="stat"><small>Overall H</small><b id="overallH">-</b></div>
+            <div class="stat"><small>Overall V</small><b id="overallV">-</b></div>
+            <div class="stat"><small>Angle</small><b id="angle">-</b></div>
+            <div class="stat"><small>Length</small><b id="liveLen">-</b></div>
             <div class="stat"><small>Mode</small><b id="segMode">-</b></div>
             <div class="stat"><small>Snap</small><b id="snapKind">-</b></div>
           </div>
-        </div>
-        <div class="card">
-          <h3>Segments</h3>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Name</th><th>Length</th><th>Angle</th><th>Bend</th></tr></thead>
-              <tbody id="segments"><tr><td class="empty" colspan="4">No segments yet</td></tr></tbody>
-            </table>
+        </section>
+      </main>
+      <div class="splitter" id="splitter" title="Drag to resize the side panel (double-click: default)"></div>
+      <aside class="side">
+        <nav class="tabs" id="sideTabs">
+          <span class="thumb"></span>
+          <button data-tab="setup" title="Profiles, drawing plane, reference geometry"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 12l9 4 9-4"/><path d="M3 17l9 4 9-4"/></svg>Setup</button>
+          <button data-tab="draw" title="Units, snapping and offsets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>Draw</button>
+          <button data-tab="busbar" title="Material, size, bend and placement"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17h6l6-10h6"/><path d="M3 20h6l6-10h6" opacity=".5"/></svg>Busbar</button>
+          <button data-tab="slots" title="Slots and holes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="2"/><rect x="7" y="10.5" width="6" height="3" rx="1.5"/><circle cx="16.5" cy="12" r="1.5"/></svg>Slots</button>
+          <button data-tab="info" title="Segments and SOLIDWORKS controls"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>Info</button>
+        </nav>
+        <div class="tab-scroll" id="tabScroll">
+          <div class="tab-panel" data-tab="setup">
+            <div class="card">
+              <h3>Profiles</h3>
+              <div class="btn-row">
+                <button id="newProfile" class="primary">+ New profile</button>
+                <button id="createAllBusbars" title="Create one sheet-metal busbar for every profile">Create all busbars</button>
+              </div>
+              <div id="profileList" class="ref-list"></div>
+              <h4 class="card-sub">Save folder</h4>
+              <div class="folder-row">
+                <span id="saveFolder" class="folder-path">Next to the assembly</span>
+                <button id="browseSaveFolder" class="small" title="Choose the folder new busbar parts are saved in">Browse…</button>
+                <button id="clearSaveFolder" class="small" title="Save next to the assembly again" hidden>✕</button>
+              </div>
+              <p class="hint">Type the <b>Part No.</b> of each profile: in an assembly its busbar is saved under it (<b>12-3456</b> → 12-3456.SLDPRT) in the <b>Save folder</b>. Without one it gets an automatic name. An existing file is never overwritten. <b>New profile</b> keeps the current route and starts a new one (the chosen plane carries over). Click a profile to make it active: Continue extends it, Edit route points changes it, and Create sheet-metal busbar builds only the active one.</p>
+            </div>
+            <div class="card">
+              <h3>1. Drawing plane</h3>
+              <p class="plane-status" id="planeStatus">No plane selected</p>
+              <div class="btn-row">
+                <button id="pickPlane" class="primary"><span id="pickLabel">Pick face / plane</span> <kbd>Num 7</kbd></button>
+                <button id="cancelPick" hidden>Cancel</button>
+                <button id="useSelectedPlane">Use selected <kbd>Num 8</kbd></button>
+                <button id="releasePlane">Release <kbd>Num 9</kbd></button>
+              </div>
+              <p class="hint">Press <kbd>Num 7</kbd>, select a flat face or a reference plane (Front, Top, Right…) in SOLIDWORKS — clicks place no points — then press <kbd>Num 7</kbd> again to confirm. Your next click places the first point. Or select it first and press <b>Use selected</b>.</p>
+            </div>
+            <div class="card">
+              <h3>Reference geometry</h3>
+              <p class="plane-status" id="refStatus">No references</p>
+              <div class="btn-row">
+                <button id="pickReferences"><span id="refLabel">Reference mode</span> <kbd>Num +</kbd></button>
+                <button id="addReferences" class="primary">ADD selected <kbd>Num Enter</kbd></button>
+                <button id="cancelReferences" hidden>Cancel</button>
+                <button id="clearReferences">Clear all <kbd>Num −</kbd></button>
+              </div>
+              <label class="switch" style="margin-top:6px"><input type="checkbox" id="snapToReferences" checked> Snap to references</label>
+              <div id="refList" class="ref-list"></div>
+              <p class="hint"><kbd>Num +</kbd> starts reference mode (no points placed). Select vertices, edges, axes, points or sketch entities (Ctrl for several) and press <b>ADD</b> (<kbd>Num Enter</kbd>) — repeat for as many groups as you need. <kbd>Num +</kbd> = Done. While drawing, the cursor snaps onto them and tracks their alignment. A hole's centre (round, square, rectangular or slot) is added automatically, shown green.</p>
+            </div>
           </div>
-        </div>
-        <div class="card">
-          <h3>Controls in SOLIDWORKS</h3>
-          <ul class="keys">
-            <li><kbd>Num 7</kbd> start selecting the plane → click face/plane (no points) → <kbd>Num 7</kbd> confirm. Or select it and press <kbd>Num 8</kbd>. <kbd>Num 9</kbd> releases it.</li>
-            <li>Left click starts the line. While drawing: <b>left click</b> = point + next segment <b>straight</b> (horizontal/vertical, dotted crosshair), <b>right click</b> = point + next segment <b>angled</b>.</li>
-            <li><kbd>Esc</kbd> or <kbd>Num 0</kbd> stops the line (clicks ignored until <kbd>Num 3</kbd> Continue or <kbd>Num 4</kbd> Clear). While selecting a plane, <kbd>Esc</kbd> cancels.</li>
-            <li><kbd>Num 1</kbd> / <kbd>Backspace</kbd> undo the last point, <kbd>Num 2</kbd> pauses.</li>
-            <li><kbd>Num +</kbd> reference mode → select → <kbd>Num Enter</kbd> ADD (repeat for more groups) → <kbd>Num +</kbd> done. <kbd>Num −</kbd> clears all. The cursor snaps ON POINT / ON LINE / ALIGNED.</li>
-            <li><kbd>Num *</kbd> turns point placing OFF/ON — when OFF, clicks only select in SOLIDWORKS.</li>
-            <li>Select a flat busbar face, <kbd>Num /</kbd> = place slots on it (click on the face). <kbd>Num /</kbd> or <kbd>Esc</kbd> = done, then <b>Cut slots</b>.</li>
-            <li>Hotkeys work while the mouse is over the SOLIDWORKS model view, with NumLock on or off.</li>
-          </ul>
-          <p id="msg" style="margin:10px 0 0; font-size:12px">Waiting for SOLIDWORKS...</p>
+
+          <div class="tab-panel" data-tab="draw">
+            <div class="card">
+              <h3>Drawing</h3>
+              <div class="field"><span>Units</span>
+                <select id="units">
+                  <option value="in">Inch</option>
+                  <option value="mm">Millimetre</option>
+                </select>
+              </div>
+              <div class="field"><span>Angle snap</span>
+                <select id="angleStep">
+                  <option value="0">Free (follow cursor)</option>
+                  <option value="15">15° steps</option>
+                  <option value="30">30° steps</option>
+                  <option value="45">45° steps</option>
+                  <option value="90">0° / 90° only</option>
+                </select>
+              </div>
+              <div class="field"><span>Length step</span>
+                <select id="lengthStep"></select>
+              </div>
+              <div class="checks">
+                <label title="Left click: point + straight (horizontal/vertical) next segment. Right click: point + angled next segment."><input type="checkbox" id="mouseModes"> Left click = straight, right click = angle</label>
+                <label title="Straight = along the model X/Y/Z axes that lie in the drawing plane (parallel to the part edges). Off = the screen direction when the plane was picked."><input type="checkbox" id="alignToModelAxes"> Straight follows model axes</label>
+                <label><input type="checkbox" id="pauseEach"> Pause after each point</label>
+                <label title="Label segment lengths A, B, C, …"><input type="checkbox" id="showSegmentNames" checked> Segment names (A, B, C)</label>
+                <label title="Overall horizontal / vertical dimension lines in SOLIDWORKS"><input type="checkbox" id="showOverallDimensions" checked> Overall H / V dimensions</label>
+              </div>
+            </div>
+            <div class="card">
+              <h3>Offsets</h3>
+              <div class="offset-row">
+                <label><span>Plane offset (<span class="unit">in</span>)</span><input id="planeOffset" type="number" step="any" value="0"></label>
+                <button id="applyPlaneOffset">Apply offset</button>
+              </div>
+              <div class="offset-row">
+                <label title="Distance of the busbar line from a reference line (edge, axis, sketch line), measured in the drawing plane. Also used by the OFFSET snap while drawing; 0 = off."><span>Line offset from ref (<span class="unit">in</span>)</span><input id="refLineOffset" type="number" min="0" step="any" value="0"></label>
+                <button id="lineOffsetRoute" title="Move the whole route so its run parallel to the nearest reference line is at this distance from it">Apply to route</button>
+              </div>
+              <button id="lineOffsetFlip" title="Put the offset route / segment on the other side of the reference line">⇄ Switch direction</button>
+              <p class="hint">Use <b>Edit route points</b> to drag vertices (here or in SOLIDWORKS). <b>Line offset from ref</b> sets the busbar line's distance from a reference line in the drawing plane: <b>Apply to route</b> moves the whole route, or click a <b>segment</b> in edit mode to move only it; <b>⇄ Switch direction</b> puts it on the other side of the line. <b>Plane offset</b> instead moves the route along the plane normal. Mouse wheel over a focused box: ±0.01 in (Shift ±0.1 in).</p>
+            </div>
+          </div>
+
+          <div class="tab-panel" data-tab="busbar">
+            <div class="card">
+              <h3>2. Busbar</h3>
+              <div class="form">
+                <label class="full">Material
+                  <select id="material">
+                    <option value="Copper">Copper (Cu)</option>
+                    <option value="Aluminium">Aluminium (Al)</option>
+                  </select>
+                </label>
+                <label class="full" title="Busbar height (width across the drawing plane): 3 to 5 in">Busbar height<select id="widthMm">
+                  <option value="76.2">3 in (76.2 mm)</option>
+                  <option value="88.9">3 1/2 in (88.9 mm)</option>
+                  <option value="101.6">4 in (101.6 mm)</option>
+                  <option value="114.3">4 1/2 in (114.3 mm)</option>
+                  <option value="127">5 in (127 mm)</option>
+                </select></label>
+                <label title="Thickness is fixed for all busbars">Thickness<input type="text" id="thicknessMm" value="0.25 in (6.35 mm)" readonly disabled></label>
+                <label><span>Inner bend radius (<span class="unit">in</span>)</span><input type="number" id="bendRadiusMm" min="0" step="any"></label>
+                <label>K-factor<input type="number" id="kFactor" min="0" max="1" step="0.01"></label>
+                <p id="placementContext" class="placement-context" style="grid-column: 1 / -1"></p>
+                <label class="full">Thickness side
+                  <select id="thicknessSide">
+                    <option value="Left">Left of line</option>
+                    <option value="Centred">Centred on line</option>
+                    <option value="Right">Right of line</option>
+                  </select>
+                </label>
+                <label class="full">Width placement
+                  <select id="widthPlacement">
+                    <option value="OneSide">Front side</option>
+                    <option value="Centred">Centred on plane</option>
+                    <option value="OtherSide">Back side</option>
+                  </select>
+                </label>
+              </div>
+              <div class="btn-row" style="margin-bottom:10px">
+                <button id="flipThickness">⇄ Flip thickness <kbd>Num 5</kbd></button>
+                <button id="flipWidth">⇅ Flip width <kbd>Num 6</kbd></button>
+              </div>
+              <button id="createBusbar" class="primary wide">Create sheet-metal busbar</button>
+              <p class="hint">Check the 3D preview first. In SOLIDWORKS the dotted line shows the thickness side and the <b>W</b> arrow the width direction. After building, the busbar is checked against these choices and flipped automatically if needed.</p>
+            </div>
+          </div>
+
+          <div class="tab-panel" data-tab="slots">
+            <div class="card">
+              <h3>3. Slots</h3>
+              <p class="plane-status" id="slotStatus">No face — select a flat face of the busbar in SOLIDWORKS</p>
+              <div class="btn-row" style="margin-bottom:10px">
+                <button id="slotMode" class="primary"><span id="slotModeLabel">Use selected face</span> <kbd>Num /</kbd></button>
+                <button id="cutSlots" class="primary">Cut slots</button>
+                <button id="clearSlots">Clear slots</button>
+                <button id="releaseSlotFace">Release face</button>
+              </div>
+              <p class="slot-editing" id="slotEditing">Settings for new slots</p>
+              <div class="form">
+                <label class="full" title="Shape of the cut-out">Shape
+                  <select id="slotShape">
+                    <option value="Slot">Slot (round ends)</option>
+                    <option value="Rectangle">Rectangle</option>
+                    <option value="Square">Square</option>
+                    <option value="Circle">Circle (round hole)</option>
+                  </select>
+                </label>
+                <label class="full" title="Sets the width (side of a square, diameter of a circle) to the bolt's clearance; the length stays as entered">Bolt size
+                  <select id="slotPreset">
+                    <option value="">Custom</option>
+                    <option value="7.9375">1/4 in bolt (5/16 in)</option>
+                    <option value="9.525">5/16 in bolt (3/8 in)</option>
+                    <option value="11.1125">3/8 in bolt (7/16 in)</option>
+                    <option value="14.2875">1/2 in bolt (9/16 in)</option>
+                    <option value="17.4625">5/8 in bolt (11/16 in)</option>
+                    <option value="6.6">M6 (6.6 mm)</option>
+                    <option value="9">M8 (9 mm)</option>
+                    <option value="11">M10 (11 mm)</option>
+                    <option value="13.5">M12 (13.5 mm)</option>
+                  </select>
+                </label>
+                <label id="slotDirectionField" class="full" title="Direction of the cut-out's long side">Direction
+                  <select id="slotAlongBar">
+                    <option value="true">Along the bar</option>
+                    <option value="false">Across the height</option>
+                  </select>
+                </label>
+                <label id="slotLengthField" title="Overall length, end to end (a slot no longer than it is wide is a round hole)"><span>Length (<span class="unit">in</span>)</span><input type="number" id="slotLengthMm" min="0" step="any"></label>
+                <label id="slotWidthField" title="Width (bolt clearance)"><span><span id="slotWidthLabel">Width</span> (<span class="unit">in</span>)</span><input type="number" id="slotWidthMm" min="0" step="any"></label>
+                <label class="check full" title="Off (default): the slot goes where you click, along the bar and up / down the height (near the dotted centre line it snaps onto it). On: a click sets only the position along the bar; the slot (and its rows) are centred on the face height."><input type="checkbox" id="slotCentreOnHeight"> Always centre on the bar height</label>
+              </div>
+              <h4 class="card-sub">Position measured from</h4>
+              <div class="form">
+                <label class="full" title="The end of the face the slot's sketch dimensions it from, along the bar. At a bend: the bend corner (virtual sharp, where the face's plane meets the next leg), not the bend line. At a bar end: the end edge. Start = the end at the tail of the ALONG arrow; the arrows (◀ ▶) show where each end is in the Slot positions view. Auto: the end at a bend; the start when both or neither are.">Along the bar
+                  <select id="slotMeasureAlong">
+                    <option value="Auto">Auto — the bend corner</option>
+                    <option value="Start">◀ Start</option>
+                    <option value="End">End ▶</option>
+                  </select>
+                </label>
+                <label class="full" title="What the slot's sketch dimensions it from, across the height. Centre line: between the middles of the face's end edges (a slot on it is put on it, so it stays in the middle). Lower / upper edge: the long edge that looked lower / higher in SOLIDWORKS when the face was picked (the ACROSS arrow points up then); the arrows (▲ ▼) show where each is in the Slot positions view.">Across the height
+                  <select id="slotMeasureAcross">
+                    <option value="CentreLine">Centre line</option>
+                    <option value="LowerEdge">Lower edge ▼</option>
+                    <option value="UpperEdge">Upper edge ▲</option>
+                  </select>
+                </label>
+                <label title="The slot's distance along the bar, from the end chosen above (its bend corner or end edge) to the centre of its first cut-out: the dimension its sketch gets. Type a value to move the slot there."><span><span id="slotAlongDistanceLabel">Distance along</span> (<span class="unit">in</span>)</span><input type="number" id="slotAlongDistance" step="any"></label>
+                <label title="The slot's distance across the height, from the line chosen above to the centre of its first cut-out: the dimension its sketch gets. From the centre line it stays on the side it is on; a negative value puts it on the other side. Empty or 0 = on the centre line."><span><span id="slotAcrossDistanceLabel">Distance across</span> (<span class="unit">in</span>)</span><input type="number" id="slotAcrossDistance" step="any"></label>
+                <button id="slotAddAt" class="full" title="Adds a slot with the settings above, its first cut-out at these distances from the references chosen above (across empty: on the centre line). No click in SOLIDWORKS needed.">+ Add slot at these distances</button>
+              </div>
+              <h4 class="card-sub">Pattern</h4>
+              <div class="form">
+                <label title="How many along the bar, the first one included (SOLIDWORKS: instances, direction 1)">Number along<input type="number" id="slotCountAlong" min="1" max="100" step="1"></label>
+                <label title="Centre-to-centre distance along the bar"><span>Spacing along (<span class="unit">in</span>)</span><input type="number" id="slotSpacingAlongMm" min="0" step="any" data-flip="slotFlipAlong"></label>
+                <label class="check full" id="slotFlipAlongField" title="The copies go the other way from the first slot, which stays where it is (SOLIDWORKS: Reverse Direction of direction 1)"><input type="checkbox" id="slotFlipAlong"> <span id="slotFlipAlongText">Flip direction</span></label>
+                <label title="How many across the bar height, the first row included (SOLIDWORKS: instances, direction 2)">Rows across<input type="number" id="slotCountAcross" min="1" max="20" step="1"></label>
+                <label title="Centre-to-centre distance between the rows"><span>Spacing across (<span class="unit">in</span>)</span><input type="number" id="slotSpacingAcrossMm" min="0" step="any" data-flip="slotFlipAcross"></label>
+                <label class="check full" id="slotFlipAcrossField" title="The rows go the other way from the first one, which stays where it is (SOLIDWORKS: Reverse Direction of direction 2)"><input type="checkbox" id="slotFlipAcross"> <span id="slotFlipAcrossText">Flip direction</span></label>
+                <label class="check full" hidden title="On: each slot is cut once (from a fully defined sketch: size, and position from the references chosen above, as the Slot positions view shows) and repeated with a SOLIDWORKS Linear Pattern: change the count and spacing in the pattern later. Off: every cut-out goes into one fully defined sketch and one cut."><input type="checkbox" id="slotUsePattern"> Cut as one slot + SOLIDWORKS linear pattern (editable)</label>
+              </div>
+              <button id="applySlotsToAll" class="small" title="Give every placed slot the shape, size, direction, references and pattern above">Apply to all slots</button>
+              <div id="slotList" class="ref-list"></div>
+              <p class="hint">1. In SOLIDWORKS, select a flat face of the busbar. 2. Press <b>Use selected face</b> (<kbd>Num /</kbd>): the face is outlined in blue, with <b>ALONG</b> and <b>ACROSS</b> arrows. 3. Click on the face to place a slot, anywhere along the bar and up / down its height (it snaps to reference geometry such as bolt-hole edges and hole centres, onto the dotted centre line when near it, otherwise to the length step); a green preview shows it with its pattern. The new slot is selected (amber), so the card edits it: set its shape, size, pattern and <b>Position measured from</b>, and type its exact distances there to move it. With no slot selected, type the distances and press <b>Add slot at these distances</b> instead of clicking. With a pattern, <b>Flip direction</b> sends the copies the other way. The <b>Slots</b> view and the red lines in SOLIDWORKS show what it is measured from. Click a slot in the list to edit it again, or click it once more to stop. <kbd>Num /</kbd> or <kbd>Esc</kbd> stops placing. 4. Press <b>Cut slots</b>: each slot becomes a fully defined sketch and a cut, plus a <b>Linear Pattern</b> for its copies, all editable in SOLIDWORKS. <b>⇄</b> turns a slot along / across, <b>✕</b> removes it; <b>⚠</b> means it runs off the face or its copies overlap.</p>
+            </div>
+          </div>
+
+          <div class="tab-panel" data-tab="info">
+            <div class="card">
+              <h3>Segments</h3>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Name</th><th>Length</th><th>Angle</th><th>Bend</th></tr></thead>
+                  <tbody id="segments"><tr><td class="empty" colspan="4">No segments yet</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="card">
+              <h3>Controls in SOLIDWORKS</h3>
+              <ul class="keys">
+                <li><kbd>Num 7</kbd> start selecting the plane → click face/plane (no points) → <kbd>Num 7</kbd> confirm. Or select it and press <kbd>Num 8</kbd>. <kbd>Num 9</kbd> releases it.</li>
+                <li>Left click starts the line. While drawing: <b>left click</b> = point + next segment <b>straight</b> (horizontal/vertical, dotted crosshair), <b>right click</b> = point + next segment <b>angled</b>.</li>
+                <li><kbd>Esc</kbd> or <kbd>Num 0</kbd> stops the line (clicks ignored until <kbd>Num 3</kbd> Continue or <kbd>Num 4</kbd> Clear). While selecting a plane, <kbd>Esc</kbd> cancels.</li>
+                <li><kbd>Num 1</kbd> / <kbd>Backspace</kbd> undo the last point, <kbd>Num 2</kbd> pauses.</li>
+                <li><kbd>Num +</kbd> reference mode → select → <kbd>Num Enter</kbd> ADD (repeat for more groups) → <kbd>Num +</kbd> done. <kbd>Num −</kbd> clears all. The cursor snaps ON POINT / ON LINE / ALIGNED.</li>
+                <li><kbd>Num *</kbd> turns point placing OFF/ON — when OFF, clicks only select in SOLIDWORKS.</li>
+                <li>Select a flat busbar face, <kbd>Num /</kbd> = place slots on it (click on the face). <kbd>Num /</kbd> or <kbd>Esc</kbd> = done, then <b>Cut slots</b>.</li>
+                <li>Hotkeys work while the mouse is over the SOLIDWORKS model view, with NumLock on or off.</li>
+              </ul>
+              <h4 class="card-sub">In this window</h4>
+              <ul class="keys">
+                <li><kbd>1</kbd> 2D · <kbd>2</kbd> 3D · <kbd>3</kbd> Slots · <kbd>4</kbd> Split view. <kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd> <kbd>R</kbd> <kbd>T</kbd> side tabs. <kbd>H</kbd> tips.</li>
+                <li>Drag the bottom-right corner of the view to make it taller; drag the bar left of this panel to make it wider.</li>
+              </ul>
+            </div>
+          </div>
         </div>
       </aside>
     </div>
   </div>
+  <div class="toast" id="toast"></div>
   <script src="lib/three.min.js"></script>
   <script src="lib/OrbitControls.js"></script>
   <script>
+    // ===== UI shell: dropdowns → button groups, 2D / 3D / Slots / Split view switch, side tabs, resizing =====
+    // The <select>s stay in the page (hidden) and keep their ids, values and change events, so the rest of the page
+    // and the app work as before. Each button group follows its select: clicks set it and fire 'change'; values the
+    // page sets (select.value = …), and options it rebuilds or renames, show on the buttons.
+    const ui = (() => {
+      const store = {
+        get(key, fallback) { try { const v = localStorage.getItem('busbarUi.' + key); return v == null ? fallback : JSON.parse(v); } catch { return fallback; } },
+        set(key, value) { try { localStorage.setItem('busbarUi.' + key, JSON.stringify(value)); } catch { } },
+      };
+      const toastEl = document.getElementById('toast');
+      let toastTimer = 0;
+      const toast = text => {
+        toastEl.textContent = text;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1600);
+      };
+
+      const SHAPE_ICONS = {
+        Slot: '<svg viewBox="0 0 24 14"><rect x="2" y="3" width="20" height="8" rx="4" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>',
+        Rectangle: '<svg viewBox="0 0 24 14"><rect x="2" y="3" width="20" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>',
+        Square: '<svg viewBox="0 0 24 14"><rect x="7" y="2" width="10" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>',
+        Circle: '<svg viewBox="0 0 24 14"><circle cx="12" cy="7" r="5.2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>',
+      };
+      // Default label: the text before " — " or " (", with what follows " — " as a second, smaller line.
+      const split = text => {
+        const [main, ...rest] = text.split(' — ');
+        return { main: main.replace(/\s*\(.*\)\s*$/, ''), sub: rest.join(' — ') };
+      };
+      const CONFIG = {
+        units: { label: o => ({ main: o.value }) },
+        angleStep: { label: o => ({ main: o.value === '0' ? 'Free' : o.value === '90' ? '0/90°' : o.value + '°' }) },
+        lengthStep: { label: o => ({ main: o.text.replace(/ (in|mm)$/, '') }) },
+        material: {},
+        widthMm: { label: o => ({ main: o.text.replace(/ \(.*\)$/, '').replace(' 1/2', '½') }) },
+        thicknessSide: { label: o => ({ main: { Left: '◧ Left', Centred: 'Centre', Right: 'Right ◨' }[o.value] }) },
+        widthPlacement: { label: o => ({ main: { OneSide: 'Front', Centred: 'Centre', OtherSide: 'Back' }[o.value] }) },
+        slotShape: { label: o => ({ main: o.text.replace(/ \(.*\)$/, ''), icon: SHAPE_ICONS[o.value] }) },
+        slotPreset: {
+          chips: true,
+          groups: o => !o.value ? '' : o.text.startsWith('M') ? 'Metric' : 'Inch',
+          label: o => ({ main: !o.value ? 'Custom' : o.text.startsWith('M') ? o.text.split(' ')[0] : o.text.split(' ')[0] + '″' }),
+        },
+        slotAlongBar: { label: o => ({ main: o.value === 'true' ? '↔ Along' : '↕ Across' }) },
+        // Start and End in the order they are on screen (the page puts ◀ / ▶ in their names).
+        slotMeasureAlong: { order: select => select.options[1].text.includes('▶') ? ['End', 'Auto', 'Start'] : ['Start', 'Auto', 'End'] },
+        slotMeasureAcross: { order: ['LowerEdge', 'CentreLine', 'UpperEdge'] },
+      };
+      const valueDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+
+      function enhance(select, config) {
+        const seg = document.createElement('div');
+        seg.className = 'seg' + (config.chips ? ' chips' : '');
+        seg.setAttribute('role', 'radiogroup');
+        select.classList.add('enhanced');
+        select.after(seg);
+        let buttons = [];
+        const refresh = () => {
+          const value = valueDesc.get.call(select);
+          buttons.forEach(button => {
+            const on = button.dataset.value === value;
+            if (button.classList.contains('on') !== on) button.classList.toggle('on', on);
+            button.setAttribute('aria-checked', on);
+            button.disabled = select.disabled;
+          });
+        };
+        const build = () => {
+          seg.innerHTML = '';
+          let options = [...select.options];
+          const order = typeof config.order === 'function' ? config.order(select) : config.order;
+          if (order) options = order.map(v => options.find(o => o.value === v)).filter(Boolean).concat(options.filter(o => !order.includes(o.value)));
+          let group = null;
+          buttons = options.map(option => {
+            if (config.groups) {
+              const name = config.groups(option);
+              if (name && name !== group) {
+                const label = document.createElement('span');
+                label.className = 'seg-group-label';
+                label.textContent = name;
+                seg.appendChild(label);
+              }
+              group = name;
+            }
+            const { main, sub, icon } = config.label ? config.label(option) : split(option.text);
+            const fallback = split(option.text);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.dataset.value = option.value;
+            button.title = option.text;
+            button.setAttribute('role', 'radio');
+            button.innerHTML = (icon ?? '') + '<span></span>' + ((sub ?? (config.label ? '' : fallback.sub)) ? '<span class="seg-sub"></span>' : '');
+            button.children[icon ? 1 : 0].textContent = main ?? fallback.main;
+            const subEl = button.querySelector('.seg-sub');
+            if (subEl) subEl.textContent = sub ?? fallback.sub;
+            button.addEventListener('click', () => {
+              if (valueDesc.get.call(select) === option.value) return;
+              valueDesc.set.call(select, option.value);
+              refresh();
+              select.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+            seg.appendChild(button);
+            return button;
+          });
+          refresh();
+        };
+        Object.defineProperty(select, 'value', {
+          configurable: true,
+          get() { return valueDesc.get.call(this); },
+          set(v) { valueDesc.set.call(this, v); refresh(); },
+        });
+        // Options rebuilt (length steps on a unit change) or renamed (measure choices for the picked face).
+        let queued = false;
+        new MutationObserver(() => {
+          if (queued) return;
+          queued = true;
+          queueMicrotask(() => { queued = false; build(); });
+        }).observe(select, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['disabled'] });
+        build();
+      }
+      Object.entries(CONFIG).forEach(([id, config]) => { const select = document.getElementById(id); if (select) enhance(select, config); });
+
+      // ---- Sliding highlight under the active button of a switch / tab bar.
+      const moveThumb = bar => {
+        const thumb = bar.querySelector('.thumb');
+        const on = bar.querySelector('button.on');
+        if (!thumb || !on) return;
+        thumb.style.width = on.offsetWidth + 'px';
+        thumb.style.transform = `translateX(${on.offsetLeft}px)`;
+      };
+
+      // ---- View switch: 2D / 3D / Slots / Split.
+      const viewport = document.getElementById('viewport');
+      const viewSwitch = document.getElementById('viewSwitch');
+      const VIEW_NAMES = { '2d': '2D route', '3d': '3D busbar', slots: 'Slot positions', split: 'Split view' };
+      function setView(view, quiet) {
+        if (!VIEW_NAMES[view]) view = '2d';
+        viewport.dataset.view = view;
+        viewSwitch.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
+        moveThumb(viewSwitch);
+        store.set('view', view);
+        // Canvas and three.js views size themselves on resize (their ResizeObservers also fire).
+        requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+        if (!quiet) toast(VIEW_NAMES[view]);
+      }
+      viewSwitch.addEventListener('click', event => { const b = event.target.closest('button[data-view]'); if (b) setView(b.dataset.view); });
+
+      // ---- Side tabs.
+      const tabs = document.getElementById('sideTabs');
+      const tabScroll = document.getElementById('tabScroll');
+      const TAB_ORDER = ['setup', 'draw', 'busbar', 'slots', 'info'];
+      function setTab(tab) {
+        if (!TAB_ORDER.includes(tab)) tab = 'setup';
+        tabs.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+        document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('on', p.dataset.tab === tab));
+        moveThumb(tabs);
+        tabScroll.scrollTop = 0;
+        store.set('tab', tab);
+      }
+      tabs.addEventListener('click', event => { const b = event.target.closest('button[data-tab]'); if (b) setTab(b.dataset.tab); });
+
+      // ---- Tips (the long help paragraphs) on / off.
+      const tipsToggle = document.getElementById('tipsToggle');
+      const setTips = on => { document.body.classList.toggle('show-tips', on); tipsToggle.classList.toggle('on', on); store.set('tips', on); };
+      tipsToggle.addEventListener('click', () => { setTips(!document.body.classList.contains('show-tips')); toast(document.body.classList.contains('show-tips') ? 'Tips shown' : 'Tips hidden'); });
+
+      // ---- Side panel width: drag the splitter (double-click resets).
+      const root = document.documentElement;
+      const splitter = document.getElementById('splitter');
+      const setSide = px => { px = Math.max(300, Math.min(Math.round(px), Math.max(320, window.innerWidth * 0.6))); root.style.setProperty('--side-w', px + 'px'); return px; };
+      splitter.addEventListener('pointerdown', event => {
+        event.preventDefault();
+        splitter.setPointerCapture(event.pointerId);
+        splitter.classList.add('dragging');
+        const startX = event.clientX;
+        const startW = document.querySelector('.side').getBoundingClientRect().width;
+        const move = e => setSide(startW - (e.clientX - startX));
+        const up = () => {
+          splitter.classList.remove('dragging');
+          splitter.removeEventListener('pointermove', move);
+          store.set('sideWidth', parseInt(getComputedStyle(root).getPropertyValue('--side-w')));
+          moveThumb(tabs); moveThumb(viewSwitch);
+        };
+        splitter.addEventListener('pointermove', move);
+        splitter.addEventListener('pointerup', up, { once: true });
+        splitter.addEventListener('pointercancel', up, { once: true });
+      });
+      splitter.addEventListener('dblclick', () => { root.style.removeProperty('--side-w'); store.set('sideWidth', null); });
+
+      // ---- View height: the corner handle (CSS resize) — remembered.
+      const vpBody = document.getElementById('vpBody');
+      let heightTimer = 0, userSized = false;
+      vpBody.addEventListener('pointerdown', () => { userSized = true; });
+      new ResizeObserver(() => {
+        if (!userSized) return;
+        clearTimeout(heightTimer);
+        heightTimer = setTimeout(() => store.set('viewHeight', vpBody.offsetHeight), 300);
+      }).observe(vpBody);
+      vpBody.addEventListener('dblclick', event => { if (event.target === vpBody) { vpBody.style.height = ''; store.set('viewHeight', null); } });
+
+      // ---- Keys in this window (not while typing): 1–4 views, Q–T tabs, H tips.
+      document.addEventListener('keydown', event => {
+        if (event.ctrlKey || event.altKey || event.metaKey || event.target.matches('input, textarea, select')) return;
+        const view = { Digit1: '2d', Digit2: '3d', Digit3: 'slots', Digit4: 'split' }[event.code];
+        const tab = { KeyQ: 'setup', KeyW: 'draw', KeyE: 'busbar', KeyR: 'slots', KeyT: 'info' }[event.code];
+        if (view) setView(view);
+        else if (tab) setTab(tab);
+        else if (event.code === 'KeyH') tipsToggle.click();
+        else return;
+        event.preventDefault();
+      });
+
+      // ---- Activity LEDs: on from when the app reports SOLIDWORKS busy until it reports it done.
+      const ACTIVITY_NAMES = {
+        createBusbar: 'Creating busbar', createAllBusbars: 'Creating all busbars', createSketch: 'Creating 3D sketch', cutSlots: 'Cutting slots',
+        slotMode: 'Reading slot face', useSlotFace: 'Reading slot face', releaseSlotFace: 'Releasing face', clearSlots: 'Clearing slots',
+        applySlotsToAll: 'Updating slots', slotPosition: 'Moving slot', addSlotAt: 'Adding slot', removeSlot: 'Removing slot', flipSlot: 'Turning slot', selectSlot: 'Selecting slot',
+        pickPlane: 'Picking plane', useSelectedPlane: 'Reading plane', releasePlane: 'Releasing plane', planeOffset: 'Offsetting plane',
+        pickReferences: 'Reference mode', addReferences: 'Adding references', removeReference: 'Removing reference', clearReferences: 'Clearing references',
+        movePoint: 'Moving point', lineOffsetRoute: 'Offsetting route', lineOffsetFlip: 'Offsetting route', offsetSegment: 'Offsetting segment',
+        settings: 'Applying settings', undo: 'Undoing', clear: 'Clearing route', resetAll: 'Resetting', newProfile: 'New profile', setPartNo: 'Setting part no.', setSaveFolder: 'Setting folder', clearSaveFolder: 'Setting folder', selectProfile: 'Switching profile',
+      };
+      const MIN_LIT_MS = 700; // most commands take a few ms: stay lit long enough to be seen
+      const activityEl = document.getElementById('activity');
+      const activityText = document.getElementById('activityText');
+      const activityTime = document.getElementById('activityTime');
+      let busySince = 0, busyOffTimer = 0, busyClock = 0, idleText = 'Waiting';
+      const showIdle = () => { if (!busySince && activityText.textContent !== idleText) activityText.textContent = idleText; };
+      function setLit(lit) {
+        activityEl.classList.toggle('busy', lit);
+        document.querySelector('.topbar').classList.toggle('busy', lit);
+      }
+      function setActivity({ busy, command }) {
+        clearTimeout(busyOffTimer);
+        if (busy) {
+          if (!busySince) {
+            busySince = performance.now();
+            busyClock = setInterval(() => { // seconds, for the slow ones
+              const seconds = (performance.now() - busySince) / 1000;
+              activityTime.textContent = seconds >= 1.5 ? seconds.toFixed(0) + ' s' : '';
+            }, 250);
+          }
+          activityText.textContent = command ? (ACTIVITY_NAMES[command] ?? 'Processing') + '…' : 'SOLIDWORKS busy…';
+          setLit(true);
+        } else if (busySince) {
+          busyOffTimer = setTimeout(() => {
+            clearInterval(busyClock);
+            busySince = 0;
+            activityTime.textContent = '';
+            setLit(false);
+            showIdle();
+          }, Math.max(0, MIN_LIT_MS - (performance.now() - busySince)));
+        }
+      }
+
+      // ---- Auto slot view: show the Slots view (and tab) when a slot face is picked.
+      const autoSlotView = document.getElementById('autoSlotView');
+      autoSlotView.checked = store.get('autoSlotView', true);
+      autoSlotView.addEventListener('change', () => store.set('autoSlotView', autoSlotView.checked));
+      let hadFace = null;
+      function onData(data) {
+        if (data?.activity) { setActivity(data.activity); return; }
+        const connected = !!data?.solidWorksWindowDetected;
+        idleText = connected ? 'Ready' : 'No SOLIDWORKS';
+        activityEl.classList.toggle('ready', connected);
+        showIdle();
+        const hasFace = !!data?.slotFaceInfo;
+        if (hadFace === false && hasFace && autoSlotView.checked) {
+          if (viewport.dataset.view !== 'split') setView('slots', true);
+          setTab('slots');
+          toast('Slot face picked — Slots view');
+        }
+        hadFace = hasFace;
+      }
+      window.chrome?.webview?.addEventListener('message', event => onData(event.data));
+
+      // ---- Restore.
+      const sideWidth = store.get('sideWidth', null);
+      if (sideWidth) setSide(sideWidth);
+      const viewHeight = store.get('viewHeight', null);
+      if (viewHeight) vpBody.style.height = viewHeight + 'px';
+      setTips(store.get('tips', false));
+      setView(store.get('view', '2d'), true);
+      setTab(store.get('tab', 'setup'));
+      window.addEventListener('resize', () => { moveThumb(tabs); moveThumb(viewSwitch); });
+      new ResizeObserver(() => { moveThumb(tabs); moveThumb(viewSwitch); }).observe(document.querySelector('.side'));
+      document.fonts?.ready.then(() => { moveThumb(tabs); moveThumb(viewSwitch); });
+      return { setView, setTab, toast, onData };
+    })();
+  </script>
+  <script>
     // Minimisable sections: click a section heading to collapse / expand it (remembered between runs).
     (() => {
-      document.querySelectorAll('.side > .card').forEach(card => card.classList.add('collapsible'));
+      document.querySelectorAll('.side .card').forEach(card => card.classList.add('collapsible'));
       const sections = [...document.querySelectorAll('.collapsible')];
       const titleOf = section => section.firstElementChild.matches('h3') ? section.firstElementChild : section.firstElementChild.querySelector('h3');
       let saved = {};
@@ -470,23 +1056,48 @@
         list.appendChild(row);
       });
     }
-    // Profiles: click a row to activate, ✎ renames, ✕ deletes.
+    // Profiles: click a row to activate, type its part number (Enter or leaving the box applies it), ✕ deletes.
     let lastProfileListKey = '';
     document.getElementById('profileList').addEventListener('click', event => {
-      const rename = event.target.closest('button[data-rename]');
+      if (event.target.closest('input')) return; // typing a part number
       const remove = event.target.closest('button[data-delete]');
       const row = event.target.closest('[data-profile]');
-      if (rename) {
-        const name = prompt('Profile name', rename.dataset.name);
-        if (name && name.trim()) send({ command: 'renameProfile', id: Number(rename.dataset.rename), name: name.trim() });
-      } else if (remove) {
+      if (remove) {
         if (confirm(`Delete ${remove.dataset.name}?`)) send({ command: 'deleteProfile', id: Number(remove.dataset.delete) });
       } else if (row) {
         send({ command: 'selectProfile', id: Number(row.dataset.profile) });
       }
     });
 
+    const profileList = document.getElementById('profileList');
+    profileList.addEventListener('input', event => { // it becomes a file name
+      const clean = event.target.value.replace(/[\\/:*?"<>|]/g, '');
+      if (clean === event.target.value) return;
+      event.target.value = clean;
+      ui.toast('A Part No. cannot contain \\ / : * ? " < > |');
+    });
+    profileList.addEventListener('keydown', event => {
+      if (event.key === 'Escape') event.target.value = event.target.defaultValue;
+      if (event.key === 'Enter' || event.key === 'Escape') event.target.blur();
+    });
+    profileList.addEventListener('focusout', event => {
+      const input = event.target;
+      if (!input.matches('input')) return;
+      if (input.value.trim() !== input.defaultValue) send({ command: 'setPartNo', id: Number(input.dataset.partNo), partNo: input.value.trim() });
+      // Then show what the app has (it refuses a number used twice). Later, so a click that ended the typing still lands.
+      setTimeout(() => { lastProfileListKey = ''; }, 400);
+    });
+    document.getElementById('browseSaveFolder').addEventListener('click', () => send({ command: 'browseSaveFolder' }));
+    document.getElementById('clearSaveFolder').addEventListener('click', () => send({ command: 'clearSaveFolder' }));
+    function renderSaveFolder(folder) {
+      const path = document.getElementById('saveFolder');
+      const text = folder || 'Next to the assembly';
+      if (path.textContent !== text) path.textContent = path.title = text;
+      document.getElementById('clearSaveFolder').hidden = !folder;
+    }
+
     function renderProfileList(profiles) {
+      if (profileList.contains(document.activeElement) && document.activeElement.matches('input')) return; // being typed in
       const key = JSON.stringify([profiles ?? [], units]);
       if (key === lastProfileListKey) return;
       lastProfileListKey = key;
@@ -497,23 +1108,24 @@
         row.className = 'ref-row profile-row' + (profile.active ? ' active' : '');
         row.dataset.profile = profile.id;
         row.title = profile.active ? 'Active profile' : 'Click to make this profile active';
-        const name = document.createElement('b');
-        name.textContent = profile.name;
+        const partNo = document.createElement('input');
+        partNo.type = 'text';
+        partNo.defaultValue = profile.partNo ?? '';
+        partNo.placeholder = `Part No. (${profile.name})`;
+        partNo.title = 'Part No.: also the file name of the busbar';
+        partNo.maxLength = 80;
+        partNo.spellcheck = false;
+        partNo.dataset.partNo = profile.id;
         const summary = document.createElement('span');
         summary.textContent = profile.segments
           ? `${profile.segments} segment(s) · ${len(profile.totalLengthMm)}${profile.active ? ' · active' : ''}`
           : (profile.active ? 'empty · active' : 'empty');
-        const rename = document.createElement('button');
-        rename.textContent = '✎';
-        rename.title = 'Rename';
-        rename.dataset.rename = profile.id;
-        rename.dataset.name = profile.name;
         const remove = document.createElement('button');
         remove.textContent = '✕';
         remove.title = 'Delete ' + profile.name;
         remove.dataset.delete = profile.id;
         remove.dataset.name = profile.name;
-        row.append(name, summary, rename, remove);
+        row.append(partNo, summary, remove);
         list.appendChild(row);
       });
     }
@@ -953,6 +1565,7 @@
       const t = viewportTransform(data);
 
       context.strokeStyle = 'rgba(145,162,186,.25)';
+      context.lineWidth = 1;
       context.strokeRect(t.offsetX + .5, t.offsetY + .5, t.width * t.scale - 1, t.height * t.scale - 1);
 
       context.lineCap = 'round';
@@ -1025,7 +1638,10 @@
       } else if (points.length === 0) {
         context.fillStyle = '#f2c36b';
         context.font = '14px Segoe UI, Arial, sans-serif';
-        context.fillText('Click the SOLIDWORKS model to start the busbar', 18, 28);
+        // Centred in the outline of the SOLIDWORKS view, and never wider than it.
+        context.textAlign = 'center';
+        context.fillText('Click the SOLIDWORKS model to start the busbar', canvasWidth / 2, canvasHeight / 2, Math.max(1, t.width * t.scale - 24));
+        context.textAlign = 'start';
       }
     }
 
@@ -1042,6 +1658,7 @@
       const refCount = (refs?.groups ?? []).length;
       renderReferenceList(refs?.groups);
       renderProfileList(data?.profiles);
+      renderSaveFolder(data?.saveFolder);
       faceTurn = turnFor(data?.slotFaceInfo); // before anything shows ◀ ▶ ▲ ▼
       renderSlotList(data?.slots);
       updateMeasureOptions(data?.slotFaceInfo);
@@ -1251,6 +1868,7 @@
       // so a slow frame never builds up a backlog of stale updates.
       let frameQueued = false;
       window.chrome.webview.addEventListener('message', event => {
+        if (event.data?.activity) return; // the activity LEDs (UI shell) handle it
         latestData = event.data;
         if (latestData.modelViewWidth > 0 && latestData.modelViewHeight > 0) {
           lastViewWidth = latestData.modelViewWidth;

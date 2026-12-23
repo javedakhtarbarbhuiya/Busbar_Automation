@@ -166,7 +166,7 @@ public sealed class BusbarSettings
 /// Turns a planar polyline (model coordinates, metres) into SOLIDWORKS geometry: either a plain
 /// 3D sketch, or a sheet-metal busbar (Base Flange from an open 2D sketch on the route plane).
 /// In an assembly the busbar is built as a new part that starts at its own origin (the route's first
-/// point), saved next to the assembly and inserted with that origin on the route's first point, so
+/// point), saved under its part number in the save folder (next to the assembly by default) and inserted with that origin on the route's first point, so
 /// its geometry lands exactly on the drawn route.
 /// </summary>
 internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
@@ -195,7 +195,7 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
     }
 
     public string CreateBusbar(ModelDoc2 target, IReadOnlyList<Vec3> points, Vec3 horizontal, Vec3 vertical,
-        BusbarSettings settings, bool useInches)
+        BusbarSettings settings, bool useInches, string partNo, string? saveFolder)
     {
         if (settings.WidthMm <= 0 || settings.ThicknessMm <= 0 || settings.InnerBendRadiusMm <= 0)
         {
@@ -224,6 +224,31 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
 
         var assemblyTitle = target.GetTitle();
         var assemblyPath = target.GetPathName();
+
+        // Where it will be saved is checked before anything is built. An existing file is never overwritten.
+        var folder = saveFolder
+            ?? (string.IsNullOrEmpty(assemblyPath)
+                ? System.Environment.GetFolderPath(System.Environment.SpecialFolder.MyDocuments)
+                : Path.GetDirectoryName(assemblyPath)!);
+        if (!Directory.Exists(folder))
+        {
+            return $"The save folder {folder} was not found. Choose another one (Setup tab, Save folder). Nothing was created.";
+        }
+
+        var filePath = partNo.Length > 0
+            ? Path.Combine(folder, $"{partNo}.SLDPRT")
+            : UniquePath(folder, $"Busbar_{metal}_{size}");
+        if (File.Exists(filePath))
+        {
+            return $"{Path.GetFileName(filePath)} already exists in {folder}. Change the Part No. or the save folder. Nothing was created.";
+        }
+
+        // SOLIDWORKS cannot have two files of the same name open, even from different folders.
+        if (application.GetOpenDocument(Path.GetFileName(filePath)) is not null)
+        {
+            return $"A part called {Path.GetFileName(filePath)} is already open in SOLIDWORKS. Change the Part No. Nothing was created.";
+        }
+
         if (application.NewDocument(template, 0, 0, 0) is not ModelDoc2 part)
         {
             return "SOLIDWORKS could not create a new part for the busbar.";
@@ -243,10 +268,6 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
             var sideNote = SketchConstraints.Quietly(application,
                 () => BuildBaseFlange(part, fromStart, horizontal, vertical, settings, merge: true, name));
 
-            var folder = string.IsNullOrEmpty(assemblyPath)
-                ? System.Environment.GetFolderPath(System.Environment.SpecialFolder.MyDocuments)
-                : Path.GetDirectoryName(assemblyPath)!;
-            var filePath = UniquePath(folder, $"Busbar_{metal}_{size}");
             int errors = 0, warnings = 0;
             if (!part.Extension.SaveAs3(filePath, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
                     (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings))
@@ -277,7 +298,7 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
             target.ClearSelection2(true);
 
             application.CloseDoc(partTitle); // the busbar window; the part stays loaded in the assembly
-            return $"Inserted sheet-metal {name} as {Path.GetFileName(filePath)} (fixed, its origin on the route's first point).{sideNote}";
+            return $"Inserted sheet-metal {name} as {Path.GetFileName(filePath)}, saved in {folder} (fixed, its origin on the route's first point).{sideNote}";
         }
         catch (InvalidOperationException ex)
         {
