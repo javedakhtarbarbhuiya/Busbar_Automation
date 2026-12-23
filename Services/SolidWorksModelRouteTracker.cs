@@ -450,10 +450,104 @@ public sealed class SolidWorksModelRouteTracker
         ReleasePlane();
         ResetProfiles();
         ReleaseSlotFace();
+        _edited = null;
         _placingPoints = false; // back to the default: clicks only select until placing is turned on
         _dragMarker = null;
         _firstPointMarker = null;
         _notice = "Reset: all profiles, references and the drawing plane were cleared. Turn on Placing points (Num *) and click the model to start Profile 1.";
+    }
+
+    // ---------------------------------------------------------------- editing an existing busbar
+
+    private BusbarEditor.Loaded? _edited;
+    private int _editVersion;
+    private bool _loadEditRequested;
+
+    /// <summary>The existing busbar loaded in the dashboard's Edit tab (null when none).</summary>
+    public BusbarEditInfo? EditedBusbar => _edited?.Info;
+
+    /// <summary>What the last Load or Apply did, for the Edit tab; the number changes with every answer.</summary>
+    public (int Number, string Text) EditAnswer { get; private set; }
+
+    private void AnswerEdit(string text)
+    {
+        _notice = text;
+        EditAnswer = (EditAnswer.Number + 1, text);
+    }
+
+    /// <summary>"Load selected busbar": reads the busbar selected in SOLIDWORKS on the next update (that has the view).</summary>
+    public void LoadSelectedBusbar() => _loadEditRequested = true;
+
+    public void CloseEditedBusbar() => _edited = null;
+
+    private void LoadEditedBusbar(ISldWorks application, ModelDoc2 model, ViewProjection projection)
+    {
+        if (new BusbarEditor(application, projection.Math).Load(model, _documentKey ?? "", ++_editVersion, projection.ModelToView, out var error)
+            is not { } loaded)
+        {
+            AnswerEdit(error);
+            return;
+        }
+
+        _edited = loaded;
+        AnswerEdit($"Loaded {loaded.Info.Part}. Change its values in the Edit tab, then press Apply.");
+    }
+
+    /// <summary>
+    /// "Apply": gives the loaded busbar the new values (by field key) and route. <paramref name="version"/>: the load the
+    /// dashboard's values belong to.
+    /// </summary>
+    public void ApplyBusbarEdit(int version, IReadOnlyDictionary<string, double> values, IReadOnlyList<EditSegment>? route)
+    {
+        if (_edited is not { } edited || edited.Info.Version != version)
+        {
+            AnswerEdit("Load the busbar again, then make the change.");
+            return;
+        }
+
+        try
+        {
+            var application = GetRunningApplication();
+            if (application.ActiveDoc is not ModelDoc2 active || $"{active.GetPathName()}|{active.GetTitle()}" != edited.DocumentKey)
+            {
+                AnswerEdit("The busbar being edited belongs to a different document. Activate it first.");
+                return;
+            }
+
+            if (active.SketchManager.ActiveSketch is not null)
+            {
+                AnswerEdit("Exit the active sketch in SOLIDWORKS, then try again.");
+                return;
+            }
+
+            var editor = new BusbarEditor(application, _mathUtility ??= (MathUtility)application.GetMathUtility());
+            var (changed, message) = editor.Apply(active, edited, values, route);
+            var before = edited.Info;
+            _edited = editor.Reload(active, edited, before.Version);
+            if (changed || _edited is null || !_edited.Info.SameValues(before))
+            {
+                // New values to start from. Otherwise the version stays, and with it what was typed in the dashboard.
+                _edited = _edited is null ? null : _edited with { Info = _edited.Info with { Version = ++_editVersion } };
+            }
+
+            if (changed)
+            {
+                if (_slotFace is not null)
+                {
+                    ReleaseSlotFace(); // its face may have changed
+                    message += " The slot face was released.";
+                }
+
+                ShowCuts(active);
+            }
+
+            AnswerEdit(message);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException or InvalidOperationException)
+        {
+            AnswerEdit($"SOLIDWORKS reported an error: {ex.Message} Check the busbar in SOLIDWORKS and load it again.");
+            _edited = null;
+        }
     }
 
     // ---------------------------------------------------------------- slots
@@ -1822,6 +1916,7 @@ public sealed class SolidWorksModelRouteTracker
                     ReleasePlane();
                     ResetProfiles();     // stored profiles are in the previous document's coordinates
                     ReleaseSlotFace();   // the slot face belongs to the previous document
+                    _edited = null;      // so does the busbar being edited
                     _references.Clear(); // references are in the previous document's coordinates
                 }
                 _documentKey = documentKey;
@@ -1957,6 +2052,19 @@ public sealed class SolidWorksModelRouteTracker
             {
                 _useSelectionRequested = false;
                 LockPlaneFromSelection(model, projection, viewWidth / 2, viewHeight / 2);
+            }
+
+            if (_loadEditRequested)
+            {
+                _loadEditRequested = false;
+                try
+                {
+                    LoadEditedBusbar(application, model, projection);
+                }
+                catch (Exception ex) when (ex is COMException or InvalidCastException or InvalidOperationException)
+                {
+                    AnswerEdit($"Could not read the busbar: {ex.Message}");
+                }
             }
 
             if (_addSlotFacesRequested)

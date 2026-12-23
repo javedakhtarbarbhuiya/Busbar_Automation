@@ -430,7 +430,7 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
     /// Relations and dimensions that fully define the route sketch (see <see cref="RouteSketch"/>), its start
     /// measured from the part origin. Null when SOLIDWORKS reports the sketch fully defined, otherwise what it is.
     /// </summary>
-    private string? DefineRoute(ModelDoc2 part, Sketch sketch, IReadOnlyList<SketchLine> lines, IReadOnlyList<Vec3> corners,
+    internal string? DefineRoute(ModelDoc2 part, Sketch sketch, IReadOnlyList<SketchLine> lines, IReadOnlyList<Vec3> corners,
         MathTransform toSketch)
     {
         try
@@ -608,7 +608,7 @@ internal sealed class BusbarBuilder(ISldWorks application, MathUtility math)
         }
     }
 
-    private static bool ModifyFlange(ModelDoc2 part, Feature flange, Action<BaseFlangeFeatureData> change)
+    internal static bool ModifyFlange(ModelDoc2 part, Feature flange, Action<BaseFlangeFeatureData> change)
     {
         if (flange.GetDefinition() is not BaseFlangeFeatureData data || !data.AccessSelections(part, null))
         {

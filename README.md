@@ -162,6 +162,17 @@ In an **assembly**, this is built in a new part (default part template) that sta
 
 **Create 3D sketch only** writes just the drawn polyline into the active document.
 
+## Editing an existing busbar
+The **Edit** tab changes a busbar that is already in SOLIDWORKS, also after restarting the app:
+1. Click a face of the busbar in SOLIDWORKS and press **Load selected busbar**.
+2. Change its values. The preview shows the new shape over the old one (dashed). The **3D** view shows the whole bar with its slots cut through while the Edit tab is open: thin lines are the bar as it is now, changed slots are outlined blue, and slots that run off the flat face or into another cut-out are red. *Front* looks at it as SOLIDWORKS did when it was loaded.
+   - **Shape**: each segment's length and direction (0° right, 90° up, as in the preview). The start stays where it is. Segments cannot be added or removed.
+   - **Size**: width, thickness and inner bend radius.
+   - **Slots**: the dimensions of each slot already cut, and the number and spacing of its pattern. Distances are measured from the references the slot was cut with. A slot on the centre line has no distance across.
+3. Press **Apply**. The part is changed in the background (in its own window only if SOLIDWORKS refuses that), rebuilt, checked and saved. In a part document it is not saved for you.
+
+It changes the busbar's own dimensions and features, so everything stays editable in SOLIDWORKS. A new direction moves the corners of the route sketch, which is then fully defined afresh. If SOLIDWORKS reports a new error, or the busbar did not get exactly the new values, everything is put back and nothing is saved. If the busbar was changed in SOLIDWORKS after it was loaded, nothing is applied and its values are loaded again. Every copy of the part in the assembly changes with it.
+
 ## Limitations
 - The preview assumes an orthographic view (turn off Perspective).
 - The plane is taken from the face SOLIDWORKS selects on the first click; if nothing planar is selected, the screen plane is used.

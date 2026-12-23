@@ -221,6 +221,8 @@ public sealed class MainForm : Form
             slotFace = _routeTracker.SlotFaceName,
             slotFaceInfo = _routeTracker.SlotFaceInfo,
             slotOtherFaces = _routeTracker.OtherSlotFaces,
+            editedBusbar = _routeTracker.EditedBusbar,
+            busbarEditAnswer = new { number = _routeTracker.EditAnswer.Number, text = _routeTracker.EditAnswer.Text },
             slotHover = _routeTracker.DescribeSlotHover(),
             slotCardMeasure = _routeTracker.SlotCardMeasure,
             selectedSlotId = _routeTracker.SelectedSlotId,
@@ -437,6 +439,10 @@ public sealed class MainForm : Form
                 => CoalescedSlotMove(moveSlotId, TypedMillimetres(root, "alongMm"), TypedMillimetres(root, "acrossMm")),
             "addSlotAt" when TypedMillimetres(root, "alongMm") is double addAlongMm
                 => () => tracker.AddSlotAt(addAlongMm, TypedMillimetres(root, "acrossMm")),
+            "loadBusbar" => tracker.LoadSelectedBusbar,
+            "closeBusbar" => tracker.CloseEditedBusbar,
+            "applyBusbar" when root.TryGetProperty("version", out var editVersion) && editVersion.TryGetInt32(out var loadedVersion)
+                => () => tracker.ApplyBusbarEdit(loadedVersion, EditedValues(root), EditedRoute(root)),
             "createSketch" => tracker.CreateSketch,
             "createBusbar" => tracker.CreateBusbar,
             "settings" => () => ApplySettings(root),
@@ -681,6 +687,28 @@ public sealed class MainForm : Form
         value = 0;
         return root.TryGetProperty(name, out var element) && element.TryGetDouble(out value)
             && value >= min && value <= max;
+    }
+
+    /// <summary>The changed values of the Edit tab by field key (mm, or a count).</summary>
+    private static Dictionary<string, double> EditedValues(JsonElement root) =>
+        root.TryGetProperty("values", out var values) && values.ValueKind == JsonValueKind.Object
+            ? values.EnumerateObject().Where(value => value.Value.ValueKind == JsonValueKind.Number)
+                .ToDictionary(value => value.Name, value => value.Value.GetDouble())
+            : [];
+
+    /// <summary>The route of the Edit tab, or null when it was not changed.</summary>
+    private static EditSegment[]? EditedRoute(JsonElement root)
+    {
+        try
+        {
+            return root.TryGetProperty("route", out var route) && route.ValueKind == JsonValueKind.Array
+                ? route.Deserialize<EditSegment[]>(WebJsonOptions)
+                : null;
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidOperationException("The dashboard sent an unreadable route.", exception);
+        }
     }
 
     /// <summary>A distance typed in the dashboard (mm): null when it is missing, null, not a number or beyond ±10 m.</summary>

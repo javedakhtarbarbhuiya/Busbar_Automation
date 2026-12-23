@@ -428,7 +428,14 @@ internal sealed class SlotFace
 
     /// <summary>Cuts in the part's own window, which is closed again unless it was open already.</summary>
     private SlotCutResult CutInWindow(ISldWorks application, ModelDoc2 assembly, ModelDoc2 part, IReadOnlyList<FaceSlot> slots,
-        double thicknessMm, bool usePattern)
+        double thicknessMm, bool usePattern) => InWindow(application, assembly, part, () =>
+    {
+        var result = CutInPart(application, part, slots, thicknessMm, usePattern, redraw: true);
+        return result.CutIds.Count > 0 ? Saved(part, result) : result; // before its window closes
+    });
+
+    /// <summary>Runs the action with the part in its own window, which is closed again unless it was open already.</summary>
+    internal static T InWindow<T>(ISldWorks application, ModelDoc2 assembly, ModelDoc2 part, Func<T> action)
     {
         var assemblyTitle = assembly.GetTitle();
         var closeAfter = !part.Visible;
@@ -444,13 +451,7 @@ internal sealed class SlotFace
         var partTitle = part.GetTitle();
         try
         {
-            var result = CutInPart(application, part, slots, thicknessMm, usePattern, redraw: true);
-            if (result.CutIds.Count > 0)
-            {
-                result = Saved(part, result); // before its window closes
-            }
-
-            return result;
+            return action();
         }
         finally
         {

@@ -307,6 +307,21 @@
     .slot-row.active b { color: var(--copper); }
     .slot-editing { margin: 0 0 10px; padding: 6px 9px; border-radius: 8px; font-size: 12px; background: var(--panel-2); color: var(--soft); }
     .slot-editing.active { background: rgba(42, 36, 22, .9); color: #f0c070; box-shadow: inset 2px 0 0 #d98a2b; }
+    .edit-preview { display: block; width: 100%; height: auto; margin: 0 0 8px; border-radius: 10px; background: rgba(6, 12, 22, .55); border: 1px solid var(--line); }
+    .edit-preview .now { fill: none; stroke: #7f91ab; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .edit-preview .new { fill: none; stroke: var(--accent); stroke-width: 3.5; stroke-linejoin: round; stroke-linecap: round; }
+    .edit-preview .new.same { stroke: var(--copper); }
+    .edit-preview circle { fill: var(--good); }
+    .edit-preview text { fill: var(--text); font-size: 11px; font-weight: 650; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: #0a1220; stroke-width: 3px; }
+    .edit-table { margin-bottom: 12px; }
+    .edit-table th { position: static; background: none; }
+    .edit-table input { width: 100%; min-width: 0; padding: 5px 7px; text-align: right; }
+    .edit-table td:nth-child(4) { color: var(--soft); white-space: nowrap; }
+    #editBody input.changed, #editBody select.changed { border-color: var(--accent); background: rgba(63, 182, 255, .14); }
+    #editBody input.bad { border-color: var(--bad); background: rgba(255, 107, 107, .14); }
+    #editBody .slot-note { grid-column: 1 / -1; margin: 0; font-size: 11.5px; color: var(--muted); }
+    .edit-actions { position: sticky; bottom: 0; z-index: 2; display: flex; gap: 6px; padding: 14px 0 2px; background: linear-gradient(transparent, var(--panel-solid) 35%); }
+    .edit-actions button { flex: 1; }
     .card-sub { margin: 14px 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .9px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
     .card-sub::after { content: ""; flex: 1; height: 1px; background: var(--line); }
     table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -438,6 +453,7 @@
           <button data-tab="draw" title="Units, snapping and offsets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>Draw</button>
           <button data-tab="busbar" title="Material, size, bend and placement"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17h6l6-10h6"/><path d="M3 20h6l6-10h6" opacity=".5"/></svg>Busbar</button>
           <button data-tab="slots" title="Slots and holes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="10" rx="2"/><rect x="7" y="10.5" width="6" height="3" rx="1.5"/><circle cx="16.5" cy="12" r="1.5"/></svg>Slots</button>
+          <button data-tab="edit" title="Change a busbar that exists already"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h2"/><path d="M10 17h10"/><circle cx="8" cy="17" r="2"/></svg>Edit</button>
           <button data-tab="info" title="Segments and SOLIDWORKS controls"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>Info</button>
         </nav>
         <div class="tab-scroll" id="tabScroll">
@@ -658,6 +674,37 @@
             </div>
           </div>
 
+          <div class="tab-panel" data-tab="edit">
+            <div class="card" id="editCard">
+              <h3>Edit an existing busbar</h3>
+              <p class="plane-status" id="editStatus">Select a busbar in SOLIDWORKS, then load it</p>
+              <div class="btn-row" style="margin-bottom:10px">
+                <button id="editLoad" class="primary" title="Click a face of the busbar in SOLIDWORKS first">Load selected busbar</button>
+                <button id="editClose" hidden title="Stop editing this busbar (it stays as it is)">Close</button>
+              </div>
+              <p class="slot-editing" id="editMessage" hidden></p>
+              <div id="editBody" hidden>
+                <div id="editRouteBox">
+                  <h4 class="card-sub">Shape</h4>
+                  <svg id="editPreview" class="edit-preview" viewBox="0 0 320 170" role="img" aria-label="The busbar's route: as it is, and with your changes"></svg>
+                  <table class="edit-table">
+                    <thead><tr><th>Seg.</th><th>Length (<span class="unit">in</span>)</th><th>Direction (°)</th><th>Bend</th></tr></thead>
+                    <tbody id="editRoute"></tbody>
+                  </table>
+                </div>
+                <p class="slot-editing" id="editRouteNote" hidden></p>
+                <h4 class="card-sub">Size</h4>
+                <div class="form" id="editSize"></div>
+                <div id="editSlots"></div>
+                <div class="edit-actions">
+                  <button id="editApply" class="primary" title="Changes the part in SOLIDWORKS and saves it">Apply</button>
+                  <button id="editReset" title="Back to the values the busbar has now">Undo changes</button>
+                </div>
+              </div>
+              <p class="hint">1. Click a face of a busbar in SOLIDWORKS and press <b>Load selected busbar</b>. 2. Change its values: the preview shows the new shape in blue over the old one (dashed), and the <b>3D</b> view shows the bar with its slots: thin lines are the bar as it is now, changed slots are blue, and red ones run off the flat face or into another cut-out. Scroll over a clicked box for small steps (<kbd>Shift</kbd>: 10×). 3. Press <b>Apply</b>: the part is changed, checked and saved. If SOLIDWORKS cannot build it, it is put back as it was. <b>Direction</b>: 0 = right, 90 = up, 180 = left, −90 = down, as in the preview; the start (dot) stays where it is. Slot distances are measured from the same references as when the slot was cut. Every copy of the part in the assembly changes with it.</p>
+            </div>
+          </div>
+
           <div class="tab-panel" data-tab="info">
             <div class="card">
               <h3>Segments</h3>
@@ -682,7 +729,7 @@
               </ul>
               <h4 class="card-sub">In this window</h4>
               <ul class="keys">
-                <li><kbd>1</kbd> 2D · <kbd>2</kbd> 3D · <kbd>3</kbd> Slots · <kbd>4</kbd> Split view. <kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd> <kbd>R</kbd> <kbd>T</kbd> side tabs. <kbd>H</kbd> tips.</li>
+                <li><kbd>1</kbd> 2D · <kbd>2</kbd> 3D · <kbd>3</kbd> Slots · <kbd>4</kbd> Split view. <kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd> <kbd>R</kbd> <kbd>T</kbd> <kbd>Y</kbd> side tabs. <kbd>H</kbd> tips.</li>
                 <li>Drag the bottom-right corner of the view to make it taller; drag the bar left of this panel to make it wider.</li>
               </ul>
             </div>
@@ -844,7 +891,7 @@
       // ---- Side tabs.
       const tabs = document.getElementById('sideTabs');
       const tabScroll = document.getElementById('tabScroll');
-      const TAB_ORDER = ['setup', 'draw', 'busbar', 'slots', 'info'];
+      const TAB_ORDER = ['setup', 'draw', 'busbar', 'slots', 'edit', 'info'];
       function setTab(tab) {
         if (!TAB_ORDER.includes(tab)) tab = 'setup';
         tabs.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
@@ -898,11 +945,11 @@
       }).observe(vpBody);
       vpBody.addEventListener('dblclick', event => { if (event.target === vpBody) { vpBody.style.height = ''; store.set('viewHeight', null); } });
 
-      // ---- Keys in this window (not while typing): 1–4 views, Q–T tabs, H tips.
+      // ---- Keys in this window (not while typing): 1–4 views, Q–Y tabs, H tips.
       document.addEventListener('keydown', event => {
         if (event.ctrlKey || event.altKey || event.metaKey || event.target.matches('input, textarea, select')) return;
         const view = { Digit1: '2d', Digit2: '3d', Digit3: 'slots', Digit4: 'split' }[event.code];
-        const tab = { KeyQ: 'setup', KeyW: 'draw', KeyE: 'busbar', KeyR: 'slots', KeyT: 'info' }[event.code];
+        const tab = { KeyQ: 'setup', KeyW: 'draw', KeyE: 'busbar', KeyR: 'slots', KeyT: 'edit', KeyY: 'info' }[event.code];
         if (view) setView(view);
         else if (tab) setTab(tab);
         else if (event.code === 'KeyH') tipsToggle.click();
@@ -918,6 +965,7 @@
         pickPlane: 'Picking plane', useSelectedPlane: 'Reading plane', releasePlane: 'Releasing plane', planeOffset: 'Offsetting plane',
         pickReferences: 'Reference mode', addReferences: 'Adding references', removeReference: 'Removing reference', clearReferences: 'Clearing references',
         movePoint: 'Moving point', lineOffsetRoute: 'Offsetting route', lineOffsetFlip: 'Offsetting route', offsetSegment: 'Offsetting segment',
+        loadBusbar: 'Reading busbar', applyBusbar: 'Updating busbar', closeBusbar: 'Closing busbar',
         settings: 'Applying settings', undo: 'Undoing', clear: 'Clearing route', resetAll: 'Resetting', newProfile: 'New profile', setPartNo: 'Setting part no.', setSaveFolder: 'Setting folder', clearSaveFolder: 'Setting folder', selectProfile: 'Switching profile',
       };
       const MIN_LIT_MS = 700; // most commands take a few ms: stay lit long enough to be seen
@@ -1904,6 +1952,232 @@
     resizeCanvas();
     renderPanel(null);
 
+    // ---- Edit tab: the values of an existing busbar. What is typed stays here until Apply sends it.
+    const busbarEditor = (() => {
+      const $ = id => document.getElementById(id);
+      const SVG = 'http://www.w3.org/2000/svg';
+      let info = null, shownUnits = null, applying = false, lastPart = null;
+      let edits = new Map();  // key → changed value (mm, degrees or count; NaN: not a usable number)
+      const digits = kind => kind === 'mm' ? (units === 'in' ? 4 : 2) : kind === 'deg' ? 3 : 0;
+      const shown = (value, kind) => trim(kind === 'mm' ? fromMm(value) : value, digits(kind));
+      const valueOf = (key, original) => edits.has(key) ? edits.get(key) : original;
+      const turn = (from, to) => { const t = ((to - from) % 360 + 540) % 360 - 180; return t === -180 ? 180 : t; };
+      const usable = (value, kind) => Number.isFinite(value) && (kind === 'deg' || (kind === 'count' ? Number.isInteger(value) && value >= 2 && value <= 100 : value > 0));
+
+      function change(input, original, kind, key) {
+        const typed = input.value.trim() === '' ? NaN : Number(input.value);
+        if (input.value.trim() === shown(original, kind)) edits.delete(key);
+        else edits.set(key, usable(typed, kind) ? (kind === 'mm' && input.tagName !== 'SELECT' ? toMm(typed) : typed) : NaN);
+        mark(input, key);
+        refresh();
+      }
+      const mark = (input, key) => {
+        input.classList.toggle('changed', edits.has(key));
+        input.classList.toggle('bad', edits.has(key) && Number.isNaN(edits.get(key)));
+      };
+
+      function numberBox(key, original, kind, label) {
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.step = 'any';
+        input.dataset.key = key;
+        input.setAttribute('aria-label', label);
+        input.title = `Now: ${shown(original, kind)}${kind === 'mm' ? ' ' + units : kind === 'deg' ? '°' : ''}`;
+        const value = valueOf(key, original);
+        input.value = Number.isNaN(value) ? '' : shown(value, kind);
+        mark(input, key);
+        input.addEventListener('input', () => change(input, original, kind, key));
+        input.addEventListener('wheel', event => { // as in the Slots card: only while the box is being edited
+          if (document.activeElement !== input) return;
+          event.preventDefault();
+          const step = (kind === 'mm' ? (units === 'in' ? 0.01 : 0.1) : 1) * (event.shiftKey ? 10 : 1);
+          input.value = trim((Number(input.value) || 0) + (event.deltaY < 0 ? step : -step), digits(kind));
+          change(input, original, kind, key);
+        }, { passive: false });
+        return input;
+      }
+
+      // Bar heights come in fixed sizes, as in the Busbar card (and whatever this busbar has).
+      function widthBox(field) {
+        const select = document.createElement('select');
+        select.dataset.key = field.key;
+        const sizes = [...busbarHeight.options].map(option => ({ mm: Number(option.value), text: option.textContent }));
+        if (!sizes.some(size => Math.abs(size.mm - field.value) < 1e-3)) sizes.unshift({ mm: field.value, text: len(field.value) });
+        sizes.forEach(size => select.add(new Option(size.text, String(size.mm))));
+        const pick = mm => { select.value = String(sizes.find(size => Math.abs(size.mm - mm) < 1e-3).mm); };
+        pick(valueOf(field.key, field.value));
+        mark(select, field.key);
+        select.addEventListener('change', () => {
+          const mm = Number(select.value);
+          if (Math.abs(mm - field.value) < 1e-3) edits.delete(field.key); else edits.set(field.key, mm);
+          mark(select, field.key);
+          refresh();
+        });
+        return select;
+      }
+
+      function fieldLabel(field) {
+        const label = document.createElement('label');
+        const text = document.createElement('span');
+        text.textContent = field.label + (field.kind === 'mm' && field.key !== 'width' ? ` (${units})` : '');
+        label.append(text, field.key === 'width' ? widthBox(field) : numberBox(field.key, field.value, field.kind, field.label));
+        if (field.key === 'width') label.className = 'full';
+        return label;
+      }
+
+      function build() {
+        shownUnits = units;
+        $('editSize').replaceChildren(...info.size.map(fieldLabel));
+        $('editRouteBox').hidden = !info.route.length;
+        $('editRouteNote').hidden = !info.routeNote;
+        $('editRouteNote').textContent = info.routeNote ?? '';
+        $('editRoute').replaceChildren(...info.route.map((segment, i) => {
+          const row = document.createElement('tr');
+          const cells = [document.createTextNode(segName(i)),
+            numberBox(`route${i}:length`, segment.lengthMm, 'mm', `Length of segment ${segName(i)}`),
+            numberBox(`route${i}:direction`, segment.directionDegrees, 'deg', `Direction of segment ${segName(i)}`),
+            document.createTextNode('')];
+          row.append(...cells.map(content => { const cell = document.createElement('td'); cell.append(content); return cell; }));
+          return row;
+        }));
+        $('editSlots').replaceChildren(...info.slots.flatMap(slot => {
+          const title = document.createElement('h4');
+          title.className = 'card-sub';
+          title.textContent = `${slot.name} · ${slot.shape}`;
+          const form = document.createElement('div');
+          form.className = 'form';
+          form.append(...slot.fields.map(fieldLabel));
+          if (slot.note) {
+            const note = document.createElement('p');
+            note.className = 'slot-note';
+            note.textContent = slot.note;
+            form.append(note);
+          }
+          return [title, form];
+        }));
+        refresh();
+      }
+
+      const editedRoute = () => info.route.map((segment, i) => ({
+        lengthMm: valueOf(`route${i}:length`, segment.lengthMm), directionDegrees: valueOf(`route${i}:direction`, segment.directionDegrees) }));
+      const corners = route => route.reduce((points, segment) => {
+        const { x, y } = points[points.length - 1];
+        const angle = segment.directionDegrees * Math.PI / 180;
+        return [...points, { x: x + segment.lengthMm * Math.cos(angle), y: y + segment.lengthMm * Math.sin(angle) }];
+      }, [{ x: 0, y: 0 }]);
+
+      function drawPreview(route, changed) {
+        const now = corners(info.route), next = corners(route);
+        const all = [...now, ...next];
+        const [x0, x1] = [Math.min(...all.map(p => p.x)), Math.max(...all.map(p => p.x))];
+        const [y0, y1] = [Math.min(...all.map(p => p.y)), Math.max(...all.map(p => p.y))];
+        const scale = Math.min(270 / Math.max(x1 - x0, 1), 120 / Math.max(y1 - y0, 1));
+        const at = p => ({ x: 160 + (p.x - (x0 + x1) / 2) * scale, y: 85 - (p.y - (y0 + y1) / 2) * scale });
+        const add = (name, attributes, text) => {
+          const element = document.createElementNS(SVG, name);
+          Object.entries(attributes).forEach(([key, value]) => element.setAttribute(key, value));
+          if (text) element.textContent = text;
+          return element;
+        };
+        const line = points => points.map(at).map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+        const start = at(next[0]);
+        $('editPreview').replaceChildren(
+          ...(changed ? [add('polyline', { class: 'now', points: line(now) })] : []),
+          add('polyline', { class: 'new' + (changed ? '' : ' same'), points: line(next) }),
+          add('circle', { cx: start.x.toFixed(1), cy: start.y.toFixed(1), r: 4.5 }),
+          ...route.map((_, i) => {
+            const [a, b] = [at(next[i]), at(next[i + 1])];
+            return add('text', { x: ((a.x + b.x) / 2).toFixed(1), y: ((a.y + b.y) / 2).toFixed(1) }, segName(i));
+          }));
+      }
+
+      function refresh() {
+        const route = editedRoute();
+        const routeUsable = route.every(segment => !Number.isNaN(segment.lengthMm) && !Number.isNaN(segment.directionDegrees));
+        const routeChanged = [...edits.keys()].some(key => key.startsWith('route'));
+        const wrong = [...edits.values()].filter(Number.isNaN).length;
+        if (route.length && routeUsable) {
+          drawPreview(route, routeChanged);
+          [...$('editRoute').rows].forEach((row, i) => {
+            row.cells[3].textContent = i === 0 ? '–' : `${trim(Math.abs(turn(route[i - 1].directionDegrees, route[i].directionDegrees)), 2)}°`;
+          });
+        }
+        $('editApply').disabled = !edits.size || wrong > 0 || applying;
+        $('editReset').disabled = !edits.size || applying;
+        $('editApply').textContent = applying ? 'Applying…' : wrong ? 'Check the red boxes' : edits.size ? `Apply ${edits.size} change${edits.size > 1 ? 's' : ''}` : 'Apply';
+        preview.update(latestData); // also while SOLIDWORKS is busy and sends nothing
+      }
+
+      const say = text => { $('editMessage').hidden = !text; $('editMessage').textContent = text ?? ''; };
+      $('editLoad').addEventListener('click', () => { say(''); send({ command: 'loadBusbar' }); });
+      $('editClose').addEventListener('click', () => { say(''); send({ command: 'closeBusbar' }); });
+      $('editReset').addEventListener('click', () => { edits = new Map(); build(); });
+      $('editApply').addEventListener('click', () => {
+        const values = Object.fromEntries([...edits].filter(([key]) => !key.startsWith('route')));
+        const message = { command: 'applyBusbar', version: info.version, values };
+        if ([...edits.keys()].some(key => key.startsWith('route'))) message.route = editedRoute();
+        applying = true;
+        say('');
+        refresh();
+        send(message);
+      });
+
+      // The app's answer to Load / Apply is shown here, next to the buttons.
+      let answers = null;
+      function update(data) {
+        const next = data?.editedBusbar ?? null;
+        const answer = data?.busbarEditAnswer;
+        const finished = !!answer && answer.number !== answers;
+        if (finished) {
+          if (answers !== null || answer.number > 0) say(answer.text);
+          answers = answer.number;
+          applying = false;
+        }
+        if (next?.version !== info?.version) {
+          info = next;
+          edits = new Map();
+          $('editBody').hidden = $('editClose').hidden = !info;
+          $('editStatus').className = 'plane-status' + (info ? ' locked' : '');
+          $('editStatus').textContent = info ? `Editing ${info.part}` : 'Select a busbar in SOLIDWORKS, then load it';
+          if (info) build();
+          if (info?.solid && info.part !== lastPart && document.getElementById('viewport').dataset.view !== 'split') ui.setView('3d', true);
+          lastPart = info?.part ?? null;
+        } else if (info && units !== shownUnits) {
+          build();
+        } else if (info && finished) {
+          refresh();
+        }
+      }
+
+      // The loaded busbar for the 3D view, while the Edit tab is open: as it is now, and with the changes typed so far.
+      const panel = document.querySelector('.tab-panel[data-tab="edit"]');
+      function solid() {
+        if (!info?.solid || !info.route.length || !panel.classList.contains('on')) return null;
+        const make = value => {
+          const [width, thickness, radius] = info.size.map(field => value(field.key, field.value));
+          const route = info.route.map((segment, i) => ({ lengthMm: value(`route${i}:length`, segment.lengthMm), directionDegrees: value(`route${i}:direction`, segment.directionDegrees) }));
+          return {
+            points: corners(route),
+            settings: { widthMm: width, thicknessMm: thickness, bendRadiusMm: radius, thicknessSide: info.solid.thicknessSide, widthPlacement: info.solid.widthPlacement, material: info.solid.material },
+            slots: info.slots.filter(slot => slot.place).map(slot => {
+              const field = label => slot.fields.find(f => f.label === label);
+              const now = label => { const f = field(label); return f ? value(f.key, f.value) : null; };
+              const moved = label => { const f = field(label); return f ? value(f.key, f.value) - f.value : 0; };
+              const size = now('Diameter') ?? now('Side');
+              return { name: slot.name, shape: slot.shape, place: slot.place, width: size ?? now('Width'), length: size ?? now('Length'),
+                movedAlong: moved('Distance along'), movedAcross: moved('Distance across'),
+                count: now('Number') ?? 1, spacing: now('Spacing') ?? 0, rows: now('Rows') ?? 1, rowSpacing: now('Row spacing') ?? 0,
+                changed: slot.fields.some(f => value(f.key, f.value) !== f.value) };
+            }),
+          };
+        };
+        const usable = (key, original) => { const v = valueOf(key, original); return Number.isNaN(v) ? original : v; };
+        return { part: info.part, changed: edits.size > 0, now: make((_, original) => original), next: make(usable),
+          hiddenSlots: info.slots.filter(slot => !slot.place).length };
+      }
+      return { update, solid };
+    })();
+
     if (window.chrome?.webview) {
       // Updates arrive every 40 ms. Only the newest one is rendered, once per animation frame,
       // so a slow frame never builds up a backlog of stale updates.
@@ -1923,6 +2197,7 @@
           draw(latestData);
           preview.update(latestData);
           slotView.update(latestData);
+          busbarEditor.update(latestData);
         });
       });
     }
@@ -1975,6 +2250,7 @@
       let rebuildTimer = 0;
       let bounds = null;
       let hasFitted = false;
+      let shownPart = null; // the existing busbar shown (null: the drawn route)
 
       function resize() {
         const width = host.clientWidth || 1;
@@ -2011,7 +2287,8 @@
       function filletedSamples(points, radius) {
         const samples = [];
         let cursor = points[0];
-        const push = (p, d) => samples.push({ p, d });
+        const push = (p, d, arc = false) => samples.push({ p, d, arc });
+        samples.flats = []; // [start, end] of each segment's straight part
         push(points[0], unit(sub(points[1], points[0])));
         for (let i = 1; i < points.length - 1; i++) {
           const incoming = sub(points[i], points[i - 1]);
@@ -2019,6 +2296,7 @@
           const a = unit(incoming), b = unit(outgoing);
           const turn = Math.acos(Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y)));
           if (turn < 1e-4 || turn > Math.PI - 1e-3) {
+            samples.flats.push([cursor, points[i]]);
             push(points[i], a); push(points[i], b); cursor = points[i];
             continue;
           }
@@ -2027,6 +2305,7 @@
           let r = radius;
           if (tangent > limit) { tangent = limit; r = tangent / Math.tan(turn / 2); }
           const start = sub(points[i], mul(a, tangent));
+          samples.flats.push([cursor, start]);
           push(start, a);
           const sign = a.x * b.y - a.y * b.x > 0 ? 1 : -1; // left turn = +1
           const centre = add(start, mul({ x: -a.y, y: a.x }, sign * r));
@@ -2036,11 +2315,12 @@
             const angle = startAngle + sign * turn * s / steps;
             const p = { x: centre.x + r * Math.cos(angle), y: centre.y + r * Math.sin(angle) };
             const da = Math.atan2(a.y, a.x) + sign * turn * s / steps;
-            push(p, { x: Math.cos(da), y: Math.sin(da) });
+            push(p, { x: Math.cos(da), y: Math.sin(da) }, true);
           }
           cursor = samples[samples.length - 1].p;
         }
         const last = points[points.length - 1];
+        samples.flats.push([cursor, last]);
         push(last, unit(sub(last, points[points.length - 2])));
         return samples;
       }
@@ -2075,11 +2355,165 @@
         return geometry;
       }
 
+      // ---- An existing busbar (Edit tab): its bar with the slots cut through it.
+      const widthRange = s => s.widthPlacement === 'OneSide' ? [0, s.widthMm] : s.widthPlacement === 'OtherSide' ? [-s.widthMm, 0] : [-s.widthMm / 2, s.widthMm / 2];
+
+      /** Outline of a cut-out around 0, 0 as [along, across] points. */
+      function cutOutline(slot) {
+        const long = slot.length, wide = slot.width, points = [];
+        if (slot.shape === 'Circle' || slot.shape === 'Slot') {
+          const r = wide / 2, half = slot.shape === 'Circle' ? 0 : Math.max(0, long - wide) / 2;
+          for (let i = 0; i < 48; i++) {
+            const angle = -Math.PI / 2 + Math.PI * 2 * (i + 0.5) / 48;
+            points.push([(i < 24 ? half : -half) + r * Math.cos(angle), r * Math.sin(angle)]);
+          }
+        } else {
+          points.push([-long / 2, -wide / 2], [long / 2, -wide / 2], [long / 2, wide / 2], [-long / 2, wide / 2]);
+        }
+        return slot.place.alongBar ? points : points.map(([a, b]) => [-b, a]);
+      }
+
+      /** Every cut-out, per segment, along its straight part (a from its start, z across); bad: it runs off that, or into another. */
+      function placeCuts(model, flats) {
+        const s = model.settings;
+        const [z0, z1] = widthRange(s);
+        const faces = new Map(); // face → its corners
+        const cuts = flats.map(() => []);
+        model.slots.forEach(slot => {
+          const place = slot.place;
+          if (!faces.has(place.face)) faces.set(place.face, offsetPolyline(model.points, place.face * s.thicknessMm));
+          const corners = faces.get(place.face);
+          const from = corners[place.segment], to = corners[place.segment + 1];
+          const direction = unit(sub(to, from));
+          const distance = place.alongMm + slot.movedAlong;
+          const at = place.fromStart ? add(from, mul(direction, distance)) : sub(to, mul(direction, distance));
+          const [flatStart, flatEnd] = flats[place.segment];
+          const flatLength = length(sub(flatEnd, flatStart));
+          const seedA = sub(at, flatStart).x * direction.x + sub(at, flatStart).y * direction.y;
+          const across = place.acrossMm + Math.sign(place.acrossMm) * slot.movedAcross;
+          const seedZ = across + (place.acrossFrom === 'low' ? z0 : place.acrossFrom === 'high' ? z1 : (z0 + z1) / 2);
+          const outline = cutOutline(slot);
+          const step = (which, spacing) => !which ? [0, 0] : which.alongBar ? [which.sign * spacing, 0] : [0, which.sign * spacing];
+          const [stepA, stepZ] = step(place.step, slot.spacing), [rowA, rowZ] = step(place.rowStep, slot.rowSpacing);
+          for (let row = 0; row < (place.rowStep ? slot.rows : 1); row++) {
+            for (let i = 0; i < (place.step ? slot.count : 1); i++) {
+              const points = outline.map(([a, b]) => [seedA + a + i * stepA + row * rowA, seedZ + b + i * stepZ + row * rowZ]);
+              const as = points.map(p => p[0]), zs = points.map(p => p[1]);
+              const box = [Math.min(...as), Math.max(...as), Math.min(...zs), Math.max(...zs)];
+              const others = cuts[place.segment];
+              const bad = box[0] < 0.01 || box[1] > flatLength - 0.01 || box[2] < z0 + 0.01 || box[3] > z1 - 0.01
+                || others.some(other => box[0] < other.box[1] && box[1] > other.box[0] && box[2] < other.box[3] && box[3] > other.box[2]);
+              others.push({ points, box, bad, changed: slot.changed, name: slot.name });
+            }
+          }
+        });
+        return cuts;
+      }
+
+      function buildCutBar(model) {
+        const s = model.settings, t = s.thicknessMm;
+        const centreOffset = s.thicknessSide === 'Right' ? -t / 2 : s.thicknessSide === 'Centred' ? 0 : t / 2;
+        const samples = filletedSamples(offsetPolyline(model.points, centreOffset), s.bendRadiusMm + t / 2);
+        const cuts = placeCuts(model, samples.flats);
+        const [z0, z1] = widthRange(s);
+        const positions = [], rims = [];
+        const quad = (a, b, c, d) => positions.push(...a, ...b, ...c, ...a, ...c, ...d);
+        const ring = ({ p, d }) => {
+          const n = { x: -d.y, y: d.x };
+          const l = add(p, mul(n, t / 2)), r = sub(p, mul(n, t / 2));
+          return [[l.x, l.y, z0], [r.x, r.y, z0], [r.x, r.y, z1], [l.x, l.y, z1]];
+        };
+        samples.forEach((sample, i) => { // the bends
+          if (!sample.arc) return;
+          const A = ring(samples[i - 1]), B = ring(sample);
+          for (let k = 0; k < 4; k++) quad(A[k], B[k], B[(k + 1) % 4], A[(k + 1) % 4]);
+        });
+        samples.flats.forEach(([from, to], i) => { // the straight parts, with their holes
+          const flatLength = length(sub(to, from));
+          if (flatLength < 0.01) return;
+          const d = unit(sub(to, from)), n = { x: -d.y, y: d.x };
+          const toWorld = (a, z, h) => [from.x + d.x * a + n.x * h, from.y + d.y * a + n.y * h, z];
+          const shape = new THREE.Shape([[0, z0], [flatLength, z0], [flatLength, z1], [0, z1]].map(p => new THREE.Vector2(...p)));
+          cuts[i].forEach(cut => {
+            if (!cut.bad) shape.holes.push(new THREE.Path(cut.points.map(p => new THREE.Vector2(...p))));
+            [t / 2, -t / 2].forEach(h => rims.push({ cut, points: [...cut.points, cut.points[0]].map(([a, z]) => new THREE.Vector3(...toWorld(a, z, h + Math.sign(h) * 0.15))) }));
+          });
+          const flat = new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false });
+          const local = flat.getAttribute('position');
+          for (let k = 0; k < local.count; k++) positions.push(...toWorld(local.getX(k), local.getY(k), local.getZ(k) - t / 2));
+          flat.dispose();
+        });
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geometry.computeVertexNormals();
+        return { geometry, rims, cuts: cuts.flat() };
+      }
+
+      const ghostMaterial = new THREE.LineBasicMaterial({ color: 0x9fb2cc, transparent: true, opacity: 0.45 });
+      const rimMaterials = { plain: edgeMaterial, changed: new THREE.LineBasicMaterial({ color: 0x3fb6ff }), bad: new THREE.LineBasicMaterial({ color: 0xff6b6b }) };
+      const letterMaterials = new Map();
+      function letter(text) { // a segment's name, always facing the viewer
+        if (!letterMaterials.has(text)) {
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 64;
+          const context = canvas.getContext('2d');
+          context.fillStyle = 'rgba(8, 16, 30, .85)';
+          context.beginPath(); context.arc(32, 32, 30, 0, Math.PI * 2); context.fill();
+          context.fillStyle = '#e8eef7';
+          context.font = '700 34px Segoe UI, sans-serif';
+          context.textAlign = 'center';
+          context.textBaseline = 'middle';
+          context.fillText(text, 32, 34);
+          letterMaterials.set(text, new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), depthTest: false }));
+        }
+        return new THREE.Sprite(letterMaterials.get(text));
+      }
+
+      function applyLook(material) { // same colours as the SOLIDWORKS part: copper, or light silver for aluminium
+        const look = METAL_LOOKS[material] ?? METAL_LOOKS.Copper;
+        copper.color.setHex(look.color);
+        copper.metalness = look.metalness;
+        copper.roughness = look.roughness;
+        edgeMaterial.color.setHex(look.edge);
+      }
+
+      function showEdited(edited) {
+        const { points, settings: s } = edited.next;
+        applyLook(s.material);
+        const bar = buildCutBar(edited.next);
+        group.add(new THREE.Mesh(bar.geometry, copper));
+        group.add(new THREE.LineSegments(new THREE.EdgesGeometry(bar.geometry, 25), edgeMaterial));
+        bar.rims.forEach(({ cut, points: rim }) => group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(rim),
+          cut.bad ? rimMaterials.bad : cut.changed ? rimMaterials.changed : rimMaterials.plain)));
+        if (edited.changed) {
+          const before = buildCutBar(edited.now).geometry;
+          group.add(new THREE.LineSegments(new THREE.EdgesGeometry(before, 25), ghostMaterial));
+          before.dispose();
+        }
+        const start = new THREE.Mesh(new THREE.SphereGeometry(Math.max(s.thicknessMm, 3) * 0.6, 16, 12), new THREE.MeshBasicMaterial({ color: 0x37d27d }));
+        start.position.set(points[0].x, points[0].y, 0);
+        group.add(start);
+        bounds = new THREE.Box3().setFromObject(group);
+        const span = bounds.getSize(new THREE.Vector3()).length();
+        const [z0, z1] = widthRange(s);
+        points.slice(1).forEach((to, i) => {
+          const name = letter(segName(i));
+          const middle = mul(add(points[i], to), 0.5);
+          name.position.set(middle.x, middle.y, z1 + span * 0.03);
+          name.scale.setScalar(span * 0.05);
+          group.add(name);
+        });
+        const bad = [...new Set(bar.cuts.filter(cut => cut.bad).map(cut => cut.name))];
+        info.textContent = `${edited.part}${edited.changed ? ' with your changes (thin lines: as it is now)' : ''}: ${len(z1 - z0)} × ${len(s.thicknessMm)} bar, inner radius ${len(s.bendRadiusMm)}, ${bar.cuts.length} cut-out(s).`
+          + (bad.length ? ` ⚠ ${bad.join(', ')}: runs off the flat face or into another cut-out (red).` : '')
+          + (edited.hiddenSlots ? ` ${edited.hiddenSlots} cut(s) not shown here.` : '');
+      }
+
       function clear() {
         while (group.children.length) {
           const child = group.children[group.children.length - 1];
           group.remove(child);
-          child.geometry?.dispose();
+          if (!child.isSprite) child.geometry?.dispose(); // sprites share one
         }
       }
 
@@ -2115,7 +2549,8 @@
         const raw = (data?.localPointsMm ?? []).map(p => ({ x: p.x, y: p.y }));
         const s = data?.settings;
         const showPlane = document.getElementById('showPlane').checked;
-        const key = JSON.stringify([raw, data?.planeOffsetMm, s?.widthMm, s?.thicknessMm, s?.bendRadiusMm, s?.thicknessSide, s?.widthPlacement, s?.material, data?.localIncludesLive, showPlane, units]);
+        const edited = busbarEditor.solid(); // the Edit tab shows the loaded busbar, the others the drawn route
+        const key = edited ? JSON.stringify([edited, units]) : JSON.stringify([raw, data?.planeOffsetMm, s?.widthMm, s?.thicknessMm, s?.bendRadiusMm, s?.thicknessSide, s?.widthPlacement, s?.material, data?.localIncludesLive, showPlane, units]);
         if (key === lastKey) return;
 
         // Rebuilding the mesh is the heaviest dashboard work: at most ~8 times per second while
@@ -2129,16 +2564,21 @@
         lastKey = key;
 
         clear();
+        if ((edited?.part ?? null) !== shownPart) { // another busbar, or back to the drawn route: fit the view again
+          shownPart = edited?.part ?? null;
+          hasFitted = false;
+        }
+        if (edited) {
+          empty.hidden = true;
+          showEdited(edited);
+          if (!hasFitted) { hasFitted = true; setView('iso'); } else { render(); }
+          return;
+        }
         const points = raw.filter((p, i) => i === 0 || length(sub(p, raw[i - 1])) > 1e-3);
         empty.hidden = points.length >= 2;
         if (points.length < 2 || !s) { bounds = null; hasFitted = false; render(); return; }
 
-        // Same colours as the SOLIDWORKS part: copper, or light silver for aluminium.
-        const look = METAL_LOOKS[s.material] ?? METAL_LOOKS.Copper;
-        copper.color.setHex(look.color);
-        copper.metalness = look.metalness;
-        copper.roughness = look.roughness;
-        edgeMaterial.color.setHex(look.edge);
+        applyLook(s.material);
         const bar = new THREE.Mesh(buildBarGeometry(points, s), copper);
         group.add(bar);
         group.add(new THREE.LineSegments(new THREE.EdgesGeometry(bar.geometry, 25), edgeMaterial));
